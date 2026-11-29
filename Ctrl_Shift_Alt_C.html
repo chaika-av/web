@@ -6,7 +6,10 @@
 <title>Ctrl + Shift + Alt + C — масштабирование с учётом содержимого</title>
 <style>
   html,body{margin:0;height:100%;height:100dvh;background:#0e0f13;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#fff;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
-  #cv{position:absolute;left:0;top:0;width:100%;bottom:150px;height:auto;display:block}
+  #cv,#cv2{position:absolute;left:0;top:0;width:100%;bottom:150px;height:auto;display:block}
+  #cv2{display:none}
+  #prog{position:absolute;left:14px;top:62px;z-index:4;display:none;width:min(300px,60vw);pointer-events:none;font:12px/1.2 ui-monospace,Menlo,Consolas,monospace}
+  #prog i{display:block;height:3px;background:rgba(255,255,255,.18);margin-top:6px} #prog i b{display:block;height:100%;width:0;background:#fff}
   video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1}
   #brand{position:absolute;left:14px;top:10px;z-index:4;pointer-events:none;line-height:1.15}
   #brand b{font-size:17px;letter-spacing:.2px}
@@ -15,7 +18,7 @@
   #drop{position:absolute;inset:0;z-index:8;display:none;align-items:center;justify-content:center;background:rgba(14,15,19,.85);font-size:22px;font-weight:700;border:3px dashed #ff5a8a;box-sizing:border-box}
   body.dragging #drop{display:flex}
   #bar{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;align-items:center;gap:9px;padding:10px 10px max(12px,env(safe-area-inset-bottom));background:#15161c;border-top:1px solid rgba(255,255,255,.08)}
-  body.noui #bar,body.noui #brand{display:none} body.noui #cv{bottom:0}
+  body.noui #bar,body.noui #brand,body.noui #prog{display:none} body.noui #cv,body.noui #cv2{bottom:0}
   #chips{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:2px 4px;scrollbar-width:none}
   #chips::-webkit-scrollbar{display:none}
   #chips button,#chips label{flex:none;font:600 14px system-ui,sans-serif;display:flex;align-items:center;gap:7px;padding:9px 15px;border:0;border-radius:20px;color:#fff;background:rgba(255,255,255,.14);cursor:pointer;white-space:nowrap}
@@ -30,6 +33,8 @@
 </head>
 <body>
 <canvas id="cv"></canvas>
+<canvas id="cv2"></canvas>
+<div id="prog"><span id="progTxt"></span><i><b id="progBar"></b></i></div>
 <div id="brand"><b>Ctrl + Shift + Alt + C</b><small>масштабирование с учётом содержимого</small></div>
 <div id="toast"></div>
 <div id="drop">Отпусти изображение здесь</div>
@@ -65,9 +70,9 @@ function toast(t){ toastEl.textContent = t; toastEl.style.opacity = 1; clearTime
 
 /* ---------- настройки ---------- */
 const P = {w: 0.75, h: 1, auto: false, protP: true, protS: true, bg: 0, q: isTouch ? 128 : 176,
-  mode: 0,                                                   // 0 — прямоугольник (как в Photoshop), 1 — постепенное сжатие с волнистым краем
-  ampX: 0.4, ampY: 0.25, fx: 3, fy: 6, taper: 0.5, speed: 0.6, transp: true};
-const BGS = ['тёмные', 'затемнённый оригинал'], MODES = ['прямоугольник', 'постепенное сжатие'];
+  mode: 0,                                                   // 0 — шаг за шагом с красным швом (по умолчанию), 1 — прямоугольник, как в Photoshop
+  stepX: 0.4, stepY: 0.25, stepSpeed: 20, stepRes: isTouch ? 280 : 360, stepGrow: false, stepOrder: 0, stepRed: true, stepPix: true, stepLoop: true};     // stepSpeed — швов в секунду
+const BGS = ['тёмные', 'затемнённый оригинал'], MODES = ['шаг за шагом (красный шов)', 'прямоугольник (как в Photoshop)'];
 const PROT = 700;
 
 /* ---------- алгоритм швов ---------- */
@@ -135,13 +140,13 @@ function makeDemo(){                                              // встро�
 function useImage(canvas, demo){
   src = {kind: 'img', el: canvas, w: canvas.width, h: canvas.height, mirror: false, ver: ++imgVer, demo: !!demo};
   if (!P.qUser) P.q = isTouch ? 192 : 256;
-  alloc(); requestSeg(); refreshUI();
+  alloc(); requestSeg(); refreshUI(); if (P.mode === 0) STEP.restart();
 }
 function useCamera(){
   if (!camOK || !video.videoWidth) return false;
   src = {kind: 'cam', el: video, w: video.videoWidth, h: video.videoHeight, mirror: true, ver: ++imgVer, demo: false};
   if (!P.qUser) P.q = isTouch ? 128 : 176;
-  alloc(); refreshUI(); return true;
+  alloc(); refreshUI(); if (P.mode === 0) STEP.restart(); return true;
 }
 async function startCamera(){
   try {
@@ -150,9 +155,14 @@ async function startCamera(){
     video.srcObject = s; await video.play();
     if (!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, {once: true}));
     camOK = true;
-    if (!userChose) useCamera();
-    else toast('Камера готова — кнопка «Камера»');
-  } catch (e){ console.warn(e); toast('Камера недоступна — показываю пример. Можно загрузить своё изображение.'); }
+    await new Promise(r => setTimeout(r, 500));                    // даём камере выставить экспозицию, чтобы первый снимок не был тёмным
+    if (!userChose && src.kind !== 'img') useCamera();
+    else if (userChose) toast('Камера готова — кнопка «Камера»');
+  } catch (e){
+    console.warn(e);
+    if (src.kind === 'none'){ useImage(makeDemo(), true); toast('Камера недоступна — показываю пример. Можно загрузить своё изображение.'); }
+    else toast('Камера недоступна');
+  }
 }
 function loadFile(file){
   if (!file || !file.type.startsWith('image/')){ toast('Это не изображение'); return; }
@@ -196,47 +206,32 @@ varying vec2 vUv;
 uniform sampler2D uCam, uMap;
 uniform vec4 uRect;
 uniform vec2 uDisp, uMS;
-uniform float uBg, uMirror, uBorder, uMode, uExport, uTransp;
-// карта: R — исходный столбец, G — исходная строка, B — какую долю ширины занимает строка, A — какую долю высоты занимает столбец
+uniform float uBg, uMirror, uBorder;
 vec4 mapAt(vec2 m){ return texture2D(uMap, (m * (uMS - 1.0) + 0.5) / uMS); }
 vec3 camAt(vec2 xy){ return texture2D(uCam, vec2(uMirror > 0.5 ? 1.0 - xy.x : xy.x, xy.y)).rgb; }
 void main(){
   vec2 uv = vUv;
   vec2 q = (uv - uRect.xy) / (uRect.zw - uRect.xy);
-  vec3 bg = vec3(0.055, 0.06, 0.075) * (1.0 - 0.5 * length(uv - 0.5));
-  if (uBg > 0.5 && uExport < 0.5){ vec2 p = (uv - 0.5) / uDisp + 0.5; bg = camAt(vec2(p.x, 1.0 - p.y)) * 0.28; }
-  vec3 c = vec3(0.0); float vis = 0.0;
-  if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0){
-    if (uMode < 0.5){                                                      // прямоугольник: два прохода по картам швов
-      vec2 m = vec2(q.x, 1.0 - q.y);
-      float sy = mapAt(m).g;
-      float sx = mapAt(vec2(m.x, sy)).r;
-      c = camAt(vec2(sx, sy)); vis = 1.0;
-      float e = min(min(q.x, 1.0 - q.x) * (uRect.z - uRect.x), min(q.y, 1.0 - q.y) * (uRect.w - uRect.y));
-      c = mix(c, vec3(1.0), (1.0 - smoothstep(0.0, 0.0025, e)) * 0.55 * uBorder);
-    } else {                                                               // постепенное сжатие: у каждой строки и каждого столбца своя видимая длина → край волнистый
-      float aa = 0.003;
-      float cvis = max(mapAt(vec2(q.x, 0.5)).a, 0.001);                    // доля высоты, которую занимает этот столбец
-      float vv = smoothstep(0.0, aa, cvis * 0.5 - abs(q.y - 0.5));
-      float vloc = (q.y - 0.5) / cvis + 0.5;
-      float yint = mapAt(vec2(q.x, 1.0 - clamp(vloc, 0.0, 1.0))).g;       // какую исходную строку показывать
-      float rvis = max(mapAt(vec2(0.5, yint)).b, 0.001);                   // доля ширины, которую занимает эта строка
-      float hv = smoothstep(0.0, aa, rvis * 0.5 - abs(q.x - 0.5));
-      float uloc = (q.x - 0.5) / rvis + 0.5;
-      float sx = mapAt(vec2(clamp(uloc, 0.0, 1.0), yint)).r;
-      c = camAt(vec2(sx, yint)); vis = vv * hv;
-    }
+  if (q.x < 0.0 || q.x > 1.0 || q.y < 0.0 || q.y > 1.0){                  // поля вокруг результата
+    vec3 bg = vec3(0.055, 0.06, 0.075) * (1.0 - 0.5 * length(uv - 0.5));
+    if (uBg > 0.5){ vec2 p = (uv - 0.5) / uDisp + 0.5; bg = camAt(vec2(p.x, 1.0 - p.y)) * 0.28; }
+    gl_FragColor = vec4(bg, 1.0); return;
   }
-  if (uExport > 0.5 && uTransp > 0.5) gl_FragColor = vec4(c * vis, vis);   // при сохранении фон прозрачный
-  else gl_FragColor = vec4(mix(bg, c, vis), 1.0);
+  vec2 m = vec2(q.x, 1.0 - q.y);
+  float sy = mapAt(m).g;                                                   // 1) по высоте: откуда взять строку
+  float sx = mapAt(vec2(m.x, sy)).r;                                       // 2) по ширине: откуда взять столбец в этой строке
+  vec3 c = camAt(vec2(sx, sy));
+  float e = min(min(q.x, 1.0 - q.x) * (uRect.z - uRect.x), min(q.y, 1.0 - q.y) * (uRect.w - uRect.y));
+  c = mix(c, vec3(1.0), (1.0 - smoothstep(0.0, 0.0025, e)) * 0.55 * uBorder);   // тонкая рамка результата, как в Photoshop
+  gl_FragColor = vec4(c, 1.0);
 }`;
 let gl = null, prog = null, U = {}, texCam = null, texMap = null, texVer = -1;
 function initGL(){
-  gl = cv.getContext('webgl', {antialias: false, alpha: true, preserveDrawingBuffer: true});     // preserveDrawingBuffer — чтобы можно было сохранить кадр в PNG
+  gl = cv.getContext('webgl', {antialias: false, alpha: false, preserveDrawingBuffer: true});     // preserveDrawingBuffer — чтобы можно было сохранить кадр в PNG
   if (!gl) return false;
   const sh = (type, s) => { const o = gl.createShader(type); gl.shaderSource(o, s); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
   prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG)); gl.linkProgram(prog); gl.useProgram(prog);
-  for (const n of ['uCam', 'uMap', 'uRect', 'uDisp', 'uMS', 'uBg', 'uMirror', 'uBorder', 'uMode', 'uExport', 'uTransp']) U[n] = gl.getUniformLocation(prog, n);
+  for (const n of ['uCam', 'uMap', 'uRect', 'uDisp', 'uMS', 'uBg', 'uMirror', 'uBorder']) U[n] = gl.getUniformLocation(prog, n);
   const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   const l = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, 2, gl.FLOAT, false, 0, 0);
   const mkT = f => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
@@ -246,7 +241,6 @@ function initGL(){
 }
 
 /* ---------- карты швов ---------- */
-let ordKX = 0, ordKY = 0, rowLen, colLen, visR, visC;
 let LW = 0, LH = 0, sx2d, mx2d, gray, Es, pm, skin, Ep, order, orderY, Et, mxl, myl, MXt, MYt, MXs, MYs, mapBytes, carve, strideX = 0, strideY = 0, alphaMode = null, firstE = true, dirty = true, lastCompute = 0;
 function alloc(){
   LW = P.q; LH = Math.max(16, Math.round(LW * src.h / src.w)); const n = LW * LH, big = Math.ceil(n * 1.6) + 16;
@@ -256,7 +250,7 @@ function alloc(){
   strideX = Math.ceil(LW * 1.5) + 2; strideY = Math.ceil(LH * 1.5) + 2;
   mxl = new Int16Array(LH * strideX); myl = new Int16Array(Math.ceil(LW * 1.5 + 2) * strideY);
   MXt = new Float32Array(n); MYt = new Float32Array(n); MXs = new Float32Array(n); MYs = new Float32Array(n); mapBytes = new Uint8Array(n * 4);
-  rowLen = new Int16Array(LH); colLen = new Int16Array(LW); visR = new Float32Array(LH).fill(1); visC = new Float32Array(LW).fill(1); ordKX = ordKY = 0;
+
   for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++){ MXt[y*LW+x] = MXs[y*LW+x] = x; MYt[y*LW+x] = MYs[y*LW+x] = y; mapBytes[(y*LW+x)*4+3] = 255; }
   firstE = true; dirty = true; alphaMode = null;
 }
@@ -267,8 +261,11 @@ function drawSmall(ctx2d, w, h){                                    // умен�
   if (src.mirror){ ctx2d.setTransform(-1, 0, 0, 1, w, 0); }
   ctx2d.drawImage(cur, 0, 0, w, h); ctx2d.setTransform(1, 0, 0, 1, 0, 0);
 }
+let maskKeep = null;
 function setMask(m){                                                // маска силуэта от модели → защита людей
   if (!sx2d) return;
+  if (!maskKeep) maskKeep = mk(256, 256);
+  { const k = maskKeep.getContext('2d'); k.setTransform(1, 0, 0, 1, 0, 0); k.clearRect(0, 0, 256, 256); if (src.mirror) k.setTransform(-1, 0, 0, 1, 256, 0); k.drawImage(m, 0, 0, 256, 256); k.setTransform(1, 0, 0, 1, 0, 0); }   // копия для пошагового режима
   mx2d.setTransform(1, 0, 0, 1, 0, 0); mx2d.clearRect(0, 0, LW, LH);
   if (src.mirror) mx2d.setTransform(-1, 0, 0, 1, LW, 0);
   mx2d.drawImage(m, 0, 0, LW, LH); mx2d.setTransform(1, 0, 0, 1, 0, 0);
@@ -313,47 +310,9 @@ function buildMaps(sx, sy){                                         // MXt[y*LW+
   }
 }
 
-/* ---------- постепенное сжатие: у каждой строки (и столбца) своё число удалённых швов → край получается волнистым ---------- */
-const mixf = (a, b, t) => a + (b - a) * t;
-function profX(yn, t){                                              // насколько сжата строка с номером yn (0..1): смесь волны и плавного нарастания
-  const a = 6.2832 * P.fx * yn + t * P.speed * 2, wave = 0.5 + 0.5 * (0.7 * Math.sin(a) + 0.3 * Math.sin(a * 2.3 + 1.7)), grad = yn * yn * (3 - 2 * yn);
-  return cl(mixf(wave, grad, P.taper), 0, 1);
-}
-function profY(xn, t){
-  const a = 6.2832 * P.fy * xn + t * P.speed * 1.7 + 1.3, wave = 0.5 + 0.5 * (0.7 * Math.sin(a) + 0.3 * Math.sin(a * 2.3 + 0.4)), grad = xn * xn * (3 - 2 * xn);
-  return cl(mixf(wave, grad, P.taper), 0, 1);
-}
-function computeOrders(){                                           // тяжёлая часть: порядок швов по ширине и по высоте (на энергии оригинала)
-  updateEnergy();
-  ordKX = Math.min(Math.floor(LW * 0.6), Math.ceil(P.ampX * LW) + 2);
-  if (ordKX > 0) carve(Ep, LW, LH, ordKX, order); else order.fill(0, 0, LW * LH);
-  ordKY = Math.min(Math.floor(LH * 0.6), Math.ceil(P.ampY * LH) + 2);
-  for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) Et[x*LH + y] = Ep[y*LW + x];
-  if (ordKY > 0) carve(Et, LH, LW, ordKY, orderY); else orderY.fill(0, 0, LW * LH);
-}
-function buildGradMaps(t){                                          // лёгкая часть (каждый кадр): из готового порядка швов берём сколько нужно именно сейчас
-  for (let y = 0; y < LH; y++){
-    const k = Math.min(ordKX, Math.round(P.ampX * profX(y / (LH - 1), t) * LW)), base = y * strideX, r = y * LW; let n = 0;
-    for (let x = 0; x < LW; x++) if (order[r + x] >= k) mxl[base + n++] = x;
-    rowLen[y] = n; visR[y] = n / LW;
-  }
-  for (let y = 0; y < LH; y++){
-    const base = y * strideX, n = rowLen[y];
-    for (let i = 0; i < LW; i++){ const pos = i / (LW - 1) * (n - 1), i0 = Math.floor(pos), i1 = Math.min(n - 1, i0 + 1), tt = pos - i0; MXt[y*LW+i] = mxl[base+i0] * (1 - tt) + mxl[base+i1] * tt; }
-  }
-  for (let x = 0; x < LW; x++){
-    const k = Math.min(ordKY, Math.round(P.ampY * profY(x / (LW - 1), t) * LH)), base = x * strideY, r = x * LH; let n = 0;
-    for (let y = 0; y < LH; y++) if (orderY[r + y] >= k) myl[base + n++] = y;
-    colLen[x] = n; visC[x] = n / LH;
-    for (let j = 0; j < LH; j++){ const pos = j / (LH - 1) * (n - 1), j0 = Math.floor(pos), j1 = Math.min(n - 1, j0 + 1), tt = pos - j0; MYt[j*LW+x] = myl[base+j0] * (1 - tt) + myl[base+j1] * tt; }
-  }
-}
 function writeMap(){
-  for (let j = 0; j < LH; j++) for (let i = 0; i < LW; i++){
-    const k = j * LW + i;
-    mapBytes[k*4] = MXs[k] / (LW - 1) * 255; mapBytes[k*4+1] = MYs[k] / (LH - 1) * 255;
-    mapBytes[k*4+2] = (P.mode ? visR[j] : 1) * 255; mapBytes[k*4+3] = (P.mode ? visC[i] : 1) * 255;      // доли видимой ширины строки / высоты столбца
-  }
+  const n = LW * LH;
+  for (let i = 0; i < n; i++){ mapBytes[i*4] = MXs[i] / (LW - 1) * 255; mapBytes[i*4+1] = MYs[i] / (LH - 1) * 255; }
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texMap); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LW, LH, 0, gl.RGBA, gl.UNSIGNED_BYTE, mapBytes);
 }
 const effSize = t => ({
@@ -369,6 +328,7 @@ function uploadSource(){
 let lastVT = -1, camN = 0, exporting = false, sizeKey = '';
 function frame(t){
   requestAnimationFrame(frame);
+  if (P.mode === 0){ STEP.frame(t / 1000); return; }
   if (!gl || !src.el || exporting) return;
   if (src.kind === 'cam' && (video.videoWidth !== src.w || video.videoHeight !== src.h) && video.videoWidth) useCamera();      // камеру повернули
   const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.max(2, Math.round(cv.clientWidth * dpr)), H = Math.max(2, Math.round(cv.clientHeight * dpr));
@@ -377,16 +337,14 @@ function frame(t){
   if (src.kind === 'cam'){
     if (video.currentTime !== lastVT && video.readyState >= 2){
       lastVT = video.currentTime; camN++; uploadSource();
-      if (camN % 4 === 0){ if (P.mode) computeOrders(); else { updateEnergy(); buildMaps(sx, sy); } }      // швы пересчитываем раз в 4 кадра, дальше карты плавно подтягиваются
+      if (camN % 4 === 0){ updateEnergy(); buildMaps(sx, sy); }                 // швы пересчитываем раз в 4 кадра, дальше карты плавно подтягиваются
       if (P.protP && camN % 3 === 0) requestSeg();
     }
   } else {
     if (texVer !== src.ver){ uploadSource(); texVer = src.ver; dirty = true; }
-    if (P.mode){ if (dirty && ts - lastCompute > 0.03){ dirty = false; lastCompute = ts; computeOrders(); } }
-    else if ((dirty || P.auto) && ts - lastCompute > (P.auto ? 0.12 : 0.03)){ dirty = false; lastCompute = ts; updateEnergy(); buildMaps(sx, sy); }
+    if ((dirty || P.auto) && ts - lastCompute > (P.auto ? 0.12 : 0.03)){ dirty = false; lastCompute = ts; updateEnergy(); buildMaps(sx, sy); }
   }
-  if (P.mode) buildGradMaps(ts);                                         // профиль сжатия зависит от времени (скорость), поэтому каждый кадр
-  const n = LW * LH, sm = P.mode ? 0.5 : 0.3; for (let i = 0; i < n; i++){ MXs[i] += (MXt[i] - MXs[i]) * sm; MYs[i] += (MYt[i] - MYs[i]) * sm; }
+  const n = LW * LH; for (let i = 0; i < n; i++){ MXs[i] += (MXt[i] - MXs[i]) * 0.3; MYs[i] += (MYt[i] - MYs[i]) * 0.3; }
   writeMap();
   draw(W, H, sx, sy, false);
 }
@@ -395,21 +353,20 @@ function draw(W, H, sx, sy, exportMode){
   let dw, dh;                                                              // размер исходной картинки на экране в долях канваса
   if (exportMode){ dw = 1; dh = 1; }
   else { const ks = src.kind === 'cam' ? Math.max(W / src.w, H / src.h) : Math.min(W / src.w, H / src.h); dw = src.w * ks / W; dh = src.h * ks / H; }
-  const rw = exportMode ? 1 : (P.mode ? dw : sx * dw), rh = exportMode ? 1 : (P.mode ? dh : sy * dh);
+  const rw = exportMode ? 1 : sx * dw, rh = exportMode ? 1 : sy * dh;
   gl.uniform4f(U.uRect, 0.5 - rw / 2, 0.5 - rh / 2, 0.5 + rw / 2, 0.5 + rh / 2);
   gl.uniform2f(U.uDisp, dw, dh); gl.uniform2f(U.uMS, LW, LH); gl.uniform1f(U.uBg, P.bg); gl.uniform1f(U.uMirror, src.mirror ? 1 : 0); gl.uniform1f(U.uBorder, exportMode ? 0 : 1);
-  gl.uniform1f(U.uMode, P.mode); gl.uniform1f(U.uExport, exportMode ? 1 : 0); gl.uniform1f(U.uTransp, P.transp ? 1 : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
 /* ---------- скачать результат ---------- */
 function download(){
+  if (P.mode === 0){ STEP.exportPNG(); return; }
   if (!gl || !src.el){ toast('Нечего сохранять'); return; }
   const {sx, sy} = effSize(performance.now() / 1000);
   if (src.kind === 'cam') uploadSource();
-  if (P.mode){ computeOrders(); buildGradMaps(performance.now() / 1000); } else { updateEnergy(); buildMaps(sx, sy); }
-  MXs.set(MXt); MYs.set(MYt); writeMap();                                              // точная карта, без плавного подтягивания
-  let ow = P.mode ? src.w : Math.round(sx * src.w), oh = P.mode ? src.h : Math.round(sy * src.h); const k = Math.min(1, maxTex() / Math.max(ow, oh));
+  updateEnergy(); buildMaps(sx, sy); MXs.set(MXt); MYs.set(MYt); writeMap();            // точная карта, без плавного подтягивания
+  let ow = Math.round(sx * src.w), oh = Math.round(sy * src.h); const k = Math.min(1, maxTex() / Math.max(ow, oh));
   ow = Math.max(2, Math.round(ow * k)); oh = Math.max(2, Math.round(oh * k));
   exporting = true; cv.width = ow; cv.height = oh; draw(ow, oh, sx, sy, true);
   cv.toBlob(blob => {
@@ -421,23 +378,180 @@ function download(){
   }, 'image/png');
 }
 
+
+/* ---------- пошаговый режим: на каждом шаге ищем самый «дешёвый» шов, рисуем его красной ломаной линией и убираем ---------- */
+// Как в typorobot 05: картинка сжимается постепенно, шов делит её красной ломаной, внизу счётчик «X: 104/216».
+// Здесь энергия пересчитывается после КАЖДОГО шва — это настоящий seam carving. Работаем на уменьшенной копии (поле «Разрешение»), чтобы шаги шли быстро.
+const STEP = (() => {
+  const c2 = $('cv2'), ctx = c2.getContext('2d'), progTxt = $('progTxt'), progBar = $('progBar'), PR = 700;
+  let lastT = 0, acc = 0, img = null, W0 = 0, H0 = 0, sc0 = 1, st = null, phases = [], pi = 0, done = false, doneT = 0, running = true, needSnap = true, doneSteps = 0, totalSteps = 0, dispC = null, dispW = 0, dispH = 0, path = null, pathDir = 'x';
+  const transpose = (a, ch, w, h) => { const o = new a.constructor(a.length); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) for (let k = 0; k < ch; k++) o[(x * h + y) * ch + k] = a[(y * w + x) * ch + k]; return o; };
+  const lumOf = (A, i) => A[i*4] * 0.3 + A[i*4+1] * 0.59 + A[i*4+2] * 0.11;
+  const isSkin = (r, g, b) => (r > 95 && g > 40 && b > 20 && Math.max(r, g, b) - Math.min(r, g, b) > 15 && Math.abs(r - g) > 15 && r > g && r > b) ? 1 : 0;
+
+  function snapshot(){                                              // рабочая копия: исходная картинка/кадр камеры в уменьшенном размере
+    if (!src.el) return false;
+    if (src.kind === 'cam' && video.readyState < 2) return false;
+    const k = P.stepRes / Math.max(src.w, src.h);
+    W0 = Math.max(16, Math.round(src.w * k)); H0 = Math.max(16, Math.round(src.h * k));
+    const cvs = mk(W0, H0), x = cvs.getContext('2d', {willReadFrequently: true});
+    let cur = src.el, cw = src.w, ch = src.h;
+    if (src.kind === 'img') while (cw > 2 * W0){ const nw = Math.max(W0, cw >> 1), nh = Math.max(H0, ch >> 1), t = mk(nw, nh); t.getContext('2d').drawImage(cur, 0, 0, nw, nh); cur = t; cw = nw; ch = nh; }
+    if (src.mirror) x.setTransform(-1, 0, 0, 1, W0, 0);
+    x.drawImage(cur, 0, 0, W0, H0); x.setTransform(1, 0, 0, 1, 0, 0);
+    const rgba = new Uint8ClampedArray(x.getImageData(0, 0, W0, H0).data), pm = new Float32Array(W0 * H0);
+    if (P.protP && maskKeep){
+      const m = mk(W0, H0).getContext('2d', {willReadFrequently: true}); m.drawImage(maskKeep, 0, 0, W0, H0);
+      const d = m.getImageData(0, 0, W0, H0).data, chn = alphaMode ? 3 : 0; for (let i = 0; i < W0 * H0; i++) pm[i] = d[i*4 + chn] / 255;
+    }
+    img = {w: W0, h: H0, rgba, pm}; return true;
+  }
+  function plan(){
+    const seq = P.stepOrder ? ['y', 'x'] : ['x', 'y'];
+    phases = seq.filter(d => (d === 'x' ? P.stepX : P.stepY) > 0.005).map(dir => ({dir})); pi = 0; doneSteps = 0; st = null; done = false;
+    totalSteps = phases.reduce((s, p) => s + Math.round((p.dir === 'x' ? P.stepX * W0 : P.stepY * H0)), 0) || 1;
+  }
+  function beginPhase(){
+    const dir = phases[pi].dir, X = dir === 'x';
+    const A = X ? img.rgba.slice() : transpose(img.rgba, 4, img.w, img.h), PM = X ? img.pm.slice() : transpose(img.pm, 1, img.w, img.h);
+    const w = X ? img.w : img.h, h = X ? img.h : img.w, n = Math.max(1, Math.min(Math.round((X ? P.stepX : P.stepY) * w), P.stepGrow ? w : w - 8));
+    const G = new Float32Array(w * h), SK = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++){ G[i] = lumOf(A, i); SK[i] = isSkin(A[i*4], A[i*4+1], A[i*4+2]); }
+    st = {dir, n, w0: w, h, cw: w, A, PM, G, SK, step: 0, grow: P.stepGrow, E: new Float32Array(w * h), M: new Float32Array(w * h), BT: new Int8Array(w * h), seam: new Int16Array(h), seamO: new Int16Array(h)};
+    if (st.grow){ st.base = A.slice(); st.basePM = PM.slice(); st.order = new Int16Array(w * h).fill(32767); st.idx = new Int16Array(w * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) st.idx[y*w+x] = x; }
+  }
+  function stepOnce(){
+    const {A, G, SK, PM, E, M, BT, w0, h, seam} = st, cw = st.cw;
+    for (let y = 0; y < h; y++){                                    // 1) энергия заново для текущей картинки
+      const r = y * w0, up = y > 0 ? -w0 : 0, dn = y < h - 1 ? w0 : 0;
+      for (let x = 0; x < cw; x++){
+        const xl = x > 0 ? x - 1 : x, xr = x < cw - 1 ? x + 1 : x;
+        E[r + x] = Math.abs(G[r + xr] - G[r + xl]) + Math.abs(G[r + x + dn] - G[r + x + up]) + (P.protP ? PM[r + x] * PR : 0) + (P.protS ? SK[r + x] * PR * 0.7 : 0);
+      }
+    }
+    for (let x = 0; x < cw; x++) M[x] = E[x];                       // 2) накопленная энергия лучшего пути
+    for (let y = 1; y < h; y++){
+      const r = y * w0, p = r - w0;
+      for (let x = 0; x < cw; x++){
+        let best = M[p + x], d = 0;
+        if (x > 0 && M[p + x - 1] < best){ best = M[p + x - 1]; d = -1; }
+        if (x < cw - 1 && M[p + x + 1] < best){ best = M[p + x + 1]; d = 1; }
+        M[r + x] = E[r + x] + best; BT[r + x] = d;
+      }
+    }
+    let bx = 0, bv = Infinity; const lr = (h - 1) * w0; for (let x = 0; x < cw; x++) if (M[lr + x] < bv){ bv = M[lr + x]; bx = x; }
+    for (let y = h - 1, x = bx; y >= 0; y--){ seam[y] = x; x += BT[y * w0 + x]; }      // 3) путь шва снизу вверх
+    for (let y = 0; y < h; y++){                                    // 4) вынимаем шов из рабочей копии
+      const r = y * w0, x = seam[y];
+      st.seamO[y] = st.grow ? st.idx[r + x] : x;
+      if (st.grow) st.order[r + st.idx[r + x]] = st.step;
+      if (x < cw - 1){
+        A.copyWithin((r + x) * 4, (r + x + 1) * 4, (r + cw) * 4); G.copyWithin(r + x, r + x + 1, r + cw); SK.copyWithin(r + x, r + x + 1, r + cw); PM.copyWithin(r + x, r + x + 1, r + cw);
+        if (st.grow) st.idx.copyWithin(r + x, r + x + 1, r + cw);
+      }
+    }
+    st.cw--; st.step++;
+  }
+  // собираем картинку текущей фазы: сжатие — это просто первые cw пикселей каждой строки; растяжение — оригинал, где пиксели первых s швов продублированы
+  function compose(a, ch, forPM){
+    const w0 = st.w0, h = st.h;
+    if (!st.grow){ const o = new a.constructor(st.cw * h * ch); for (let y = 0; y < h; y++) o.set(a.subarray(y * w0 * ch, (y * w0 + st.cw) * ch), y * st.cw * ch); return {data: o, w: st.cw}; }
+    const base = forPM ? st.basePM : st.base, ow = w0 + st.step, o = new base.constructor(ow * h * ch);
+    for (let y = 0; y < h; y++){ let k = y * ow * ch; for (let x = 0; x < w0; x++){ const i = (y * w0 + x) * ch; for (let c = 0; c < ch; c++) o[k++] = base[i + c]; if (st.order[y * w0 + x] < st.step) for (let c = 0; c < ch; c++) o[k++] = base[i + c]; } }
+    return {data: o, w: ow};
+  }
+  function finishPhase(){                                           // готовая фаза становится исходной картинкой для следующей
+    const a = compose(st.A, 4, false), p = compose(st.PM, 1, true); let rgba = a.data, pm = p.data, w = a.w, h = st.h;
+    if (st.dir === 'y'){ rgba = transpose(rgba, 4, w, h); pm = transpose(pm, 1, w, h); [w, h] = [h, w]; }
+    img = {w, h, rgba, pm}; st = null; pi++;
+  }
+  function render(W, H){
+    if (!img) return;
+    ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#0e0f13'; ctx.fillRect(0, 0, W, H);
+    let rgba, w, h;
+    if (st){ const a = compose(st.A, 4, false); rgba = a.data; w = a.w; h = st.h; if (st.dir === 'y'){ rgba = transpose(rgba, 4, w, h); [w, h] = [h, w]; } }
+    else { rgba = img.rgba; w = img.w; h = img.h; }
+    if (!dispC) dispC = mk(w, h); if (dispC.width !== w || dispC.height !== h){ dispC.width = w; dispC.height = h; }
+    dispC.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(rgba), w, h), 0, 0); dispW = w; dispH = h;
+    const availH = H - 20, availW = W - 20, sc = Math.min(sc0, availW / w, availH / h), dw = w * sc, dh = h * sc, ox = (W - dw) / 2, oy = (H - dh) / 2;
+    ctx.imageSmoothingEnabled = !P.stepPix; ctx.drawImage(dispC, ox, oy, dw, dh);
+    if (P.stepRed && st && st.step > 0){                            // красная ломаная — только что найденный шов
+      const dpr = Math.min(devicePixelRatio || 1, 2); ctx.lineWidth = 2 * dpr; ctx.strokeStyle = '#ff3b3b'; ctx.lineJoin = 'round'; ctx.beginPath();
+      const grow = st.grow, cnt = (y, xo) => { let c = 0; const r = y * st.w0; for (let x = 0; x < xo; x++) if (st.order[r + x] < st.step) c++; return c; };
+      for (let y = 0; y < st.h; y++){
+        const px = (grow ? st.seamO[y] + cnt(y, st.seamO[y]) : st.seamO[y]) + 0.5, py = y + 0.5;
+        const sx = st.dir === 'x' ? ox + px * sc : ox + py * sc, sy = st.dir === 'x' ? oy + py * sc : oy + px * sc;
+        y ? ctx.lineTo(sx, sy) : ctx.moveTo(sx, sy);
+      }
+      ctx.stroke();
+    }
+  }
+  function frame(t){
+    const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.max(2, Math.round(c2.clientWidth * dpr)), H = Math.max(2, Math.round(c2.clientHeight * dpr));
+    if (c2.width !== W || c2.height !== H){ c2.width = W; c2.height = H; }
+    if (!src.el){ ctx.fillStyle = '#0e0f13'; ctx.fillRect(0, 0, W, H); ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.font = '600 16px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.fillText('Включаю камеру…', W / 2, H / 2); return; }
+    if (needSnap){ if (!snapshot()) return; plan(); needSnap = false; acc = 0; sc0 = Math.min((W - 20) / W0, (H - 20) / H0); }
+    const dt = Math.min(0.1, Math.max(0, t - lastT)); lastT = t;
+    if (running && !done){
+      acc += P.stepSpeed * dt; const want = Math.floor(acc); acc -= want;                // скорость задана в швах в секунду
+      const t0 = performance.now(); let k = 0;
+      while (k < want && performance.now() - t0 < 14){
+        if (!st){ if (pi >= phases.length){ done = true; doneT = t; break; } beginPhase(); }
+        stepOnce(); k++; doneSteps++;
+        if (st.step >= st.n){ finishPhase(); if (pi >= phases.length){ done = true; doneT = t; break; } }
+      }
+    } else if (done && P.stepLoop && t - doneT > 1.6){ restart(); return; }      // повтор: следующий кадр возьмёт новый снимок камеры
+    render(W, H);
+    const cur = st ? st.dir.toUpperCase() + ': ' + st.step + '/' + st.n : (done ? 'готово' : '');
+    progTxt.textContent = cur + (running ? '' : '   · пауза'); progBar.style.width = Math.min(100, doneSteps / totalSteps * 100) + '%';
+  }
+  function restart(){ img = null; st = null; pi = 0; done = false; doneSteps = 0; needSnap = true; }
+  function toggle(){ running = !running; }
+  function exportPNG(){
+    if (!dispC){ toast('Нечего сохранять'); return; }
+    const k = Math.min(8192 / Math.max(dispW, dispH), Math.max(1, Math.round(Math.max(src.w, src.h) / Math.max(W0, H0)))), ow = Math.round(dispW * k), oh = Math.round(dispH * k);
+    const o = mk(ow, oh), x = o.getContext('2d'); x.imageSmoothingEnabled = !P.stepPix; x.drawImage(dispC, 0, 0, ow, oh);
+    o.toBlob(blob => { if (!blob){ toast('Не удалось сохранить'); return; } const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `Ctrl-Shift-Alt-C_step_${ow}x${oh}.png`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast(`Сохранено: ${ow}×${oh}`); }, 'image/png');
+  }
+  return {frame, restart, toggle, exportPNG, running: () => running};
+})();
+
+function modeChanged(){
+  const step = P.mode === 0;
+  cv.style.display = step ? 'none' : 'block'; $('cv2').style.display = step ? 'block' : 'none'; $('prog').style.display = step ? 'block' : 'none';
+  if (step) STEP.restart();
+  dirty = true; buildChips();
+}
+
 /* ---------- панель ---------- */
 function chipDefs(){
-  const R = (l, key, min, max, step, fmt, extra) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; dirty = true; if (extra) extra(); }}, fmt});
-  const pct = v => Math.round(v * 100) + '%', num = v => (+v).toFixed(1);
-  const head = [{l: () => 'Режим: ' + MODES[P.mode], act: () => { P.mode = P.mode ? 0 : 1; dirty = true; }, rebuild: true}];
-  const tail = [
+  const pct = v => Math.round(v * 100) + '%';
+  const R = (l, key, min, max, step, fmt) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; dirty = true; }}, fmt});
+  const RS = (l, key, min, max, step, fmt) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; STEP.restart(); }}, fmt});
+  const head = [{l: () => 'Режим: ' + MODES[P.mode], act: () => { P.mode = P.mode ? 0 : 1; modeChanged(); }}];
+  if (P.mode === 0) return [...head,
+    {l: () => STEP.running() ? 'Стоп' : 'Старт', act: () => STEP.toggle()},
+    {l: 'Заново', act: () => STEP.restart()},
+    {l: () => 'Тип: ' + (P.stepGrow ? 'растяжение' : 'сжатие'), act: () => { P.stepGrow = !P.stepGrow; STEP.restart(); }},
+    {l: () => 'Порядок: ' + (P.stepOrder ? 'Y → X' : 'X → Y'), act: () => { P.stepOrder = P.stepOrder ? 0 : 1; STEP.restart(); }},
+    RS('По X', 'stepX', 0, 0.6, 0.01, pct), RS('По Y', 'stepY', 0, 0.6, 0.01, pct),
+    {l: 'Скорость, швов/с', range: {min: 2, max: 120, step: 2, get: () => P.stepSpeed, set: v => P.stepSpeed = v}, fmt: v => v},
+    RS('Разрешение', 'stepRes', 160, 640, 20, v => v),
+    {l: 'Красный шов', act: () => { P.stepRed = !P.stepRed; }, on: () => P.stepRed},
+    {l: 'Пиксели', act: () => { P.stepPix = !P.stepPix; }, on: () => P.stepPix},
+    {l: 'Повтор', act: () => { P.stepLoop = !P.stepLoop; }, on: () => P.stepLoop},
+    {l: 'Защита людей', act: () => { P.protP = !P.protP; if (P.protP) requestSeg(); STEP.restart(); }, on: () => P.protP},
+    {l: 'Защита кожи', act: () => { P.protS = !P.protS; STEP.restart(); }, on: () => P.protS}
+  ];
+  return [...head,
+    {l: 'Авто-пульсация', act: () => { P.auto = !P.auto; dirty = true; }, on: () => P.auto},
+    R('Ширина', 'w', 0.5, 1.5, 0.01, pct), R('Высота', 'h', 0.5, 1.5, 0.01, pct),
     {l: 'Защита людей', act: () => { P.protP = !P.protP; if (P.protP) requestSeg(); dirty = true; }, on: () => P.protP},
     {l: 'Защита кожи', act: () => { P.protS = !P.protS; dirty = true; }, on: () => P.protS},
     {l: () => 'Поля: ' + BGS[P.bg], act: () => { P.bg = (P.bg + 1) % 2; }},
-    {l: 'PNG: прозрачный фон', act: () => { P.transp = !P.transp; }, on: () => P.transp},
     {l: 'Точность швов', range: {min: 96, max: 320, step: 16, get: () => P.q, set: v => { P.q = v; P.qUser = true; clearTimeout(chipDefs.t); chipDefs.t = setTimeout(() => { if (src.el){ alloc(); requestSeg(); } }, 250); }}, fmt: v => v},
-    {l: 'Сбросить', act: () => { Object.assign(P, {w: 1, h: 1, auto: false, ampX: 0.4, ampY: 0.25, fx: 3, fy: 6, taper: 0.5, speed: 0.6}); dirty = true; }, rebuild: true}
+    {l: 'Сбросить', act: () => { Object.assign(P, {w: 1, h: 1, auto: false}); dirty = true; }, rebuild: true}
   ];
-  const mid = P.mode
-    ? [R('Сжатие X', 'ampX', 0, 0.6, 0.01, pct), R('Сжатие Y', 'ampY', 0, 0.6, 0.01, pct), R('Волна X', 'fx', 0, 8, 0.5, num), R('Волна Y', 'fy', 0, 8, 0.5, num), R('Градиент', 'taper', 0, 1, 0.05, pct), R('Скорость', 'speed', 0, 3, 0.1, num)]
-    : [{l: 'Авто-пульсация', act: () => { P.auto = !P.auto; dirty = true; }, on: () => P.auto}, R('Ширина', 'w', 0.5, 1.5, 0.01, pct), R('Высота', 'h', 0.5, 1.5, 0.01, pct)];
-  return [...head, ...mid, ...tail];
 }
 let defs = [], els = [];
 function buildChips(){
@@ -461,7 +575,7 @@ function refreshUI(){
   $('bCam').classList.toggle('on', src.kind === 'cam');
   layout();
 }
-function layout(){ cv.style.bottom = document.body.classList.contains('noui') ? '0px' : bar.offsetHeight + 'px'; }
+function layout(){ const b = document.body.classList.contains('noui') ? '0px' : bar.offsetHeight + 'px'; cv.style.bottom = b; $('cv2').style.bottom = b; }
 addEventListener('resize', layout);
 
 $('bCam').onclick = () => { userChose = false; if (!camOK){ toast('Запускаю камеру…'); startCamera(); } else if (!useCamera()) toast('Камера ещё не готова'); };
@@ -475,6 +589,8 @@ addEventListener('paste', e => { const it = [...(e.clipboardData ? e.clipboardDa
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'h'){ document.body.classList.toggle('noui'); layout(); }
+  if (P.mode === 0 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); STEP.toggle(); refreshUI(); }
+  if (P.mode === 0 && (k === 'r' || k === 'к')) STEP.restart();
   if (k === 'u' || k === 'г') fileIn.click();
   if (k === 's' || k === 'ы') download();
   if (k === 'c' || k === 'с') $('bCam').click();
@@ -488,8 +604,7 @@ addEventListener('keydown', e => {
 /* ---------- запуск ---------- */
 (function start(){
   if (!initGL()){ document.body.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:30px;text-align:center">Браузер не поддерживает WebGL — эффект не запустится.</div>'); return; }
-  buildChips();
-  useImage(makeDemo(), true);                                        // сразу показываем пример; камера подключится, как только даст доступ
+  modeChanged();                                                     // сразу пошаговый режим; никакой заставки — включаем камеру
   requestAnimationFrame(frame);
   loadSeg();
   startCamera();
