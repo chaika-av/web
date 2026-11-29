@@ -8,6 +8,7 @@
   html,body{margin:0;height:100%;height:100dvh;background:#0e0f13;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#fff;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
   #cv,#cv2{position:absolute;left:0;top:0;width:100%;bottom:150px;height:auto;display:block}
   #cv2{display:none}
+  #cv3{position:absolute;left:0;top:0;width:100%;bottom:150px;display:none;pointer-events:none;z-index:2}
   #prog{position:absolute;left:14px;top:62px;z-index:4;display:none;width:min(300px,60vw);pointer-events:none;font:12px/1.2 ui-monospace,Menlo,Consolas,monospace}
   #prog i{display:block;height:3px;background:rgba(255,255,255,.18);margin-top:6px} #prog i b{display:block;height:100%;width:0;background:#fff}
   video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1}
@@ -18,7 +19,7 @@
   #drop{position:absolute;inset:0;z-index:8;display:none;align-items:center;justify-content:center;background:rgba(14,15,19,.85);font-size:22px;font-weight:700;border:3px dashed #ff5a8a;box-sizing:border-box}
   body.dragging #drop{display:flex}
   #bar{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;align-items:center;gap:9px;padding:10px 10px max(12px,env(safe-area-inset-bottom));background:#15161c;border-top:1px solid rgba(255,255,255,.08)}
-  body.noui #bar,body.noui #brand,body.noui #prog{display:none} body.noui #cv,body.noui #cv2{bottom:0}
+  body.noui #bar,body.noui #brand,body.noui #prog{display:none} body.noui #cv,body.noui #cv2,body.noui #cv3{bottom:0}
   #chips{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:2px 4px;scrollbar-width:none}
   #chips::-webkit-scrollbar{display:none}
   #chips button,#chips label{flex:none;font:600 14px system-ui,sans-serif;display:flex;align-items:center;gap:7px;padding:9px 15px;border:0;border-radius:20px;color:#fff;background:rgba(255,255,255,.14);cursor:pointer;white-space:nowrap}
@@ -34,6 +35,7 @@
 <body>
 <canvas id="cv"></canvas>
 <canvas id="cv2"></canvas>
+<canvas id="cv3"></canvas>
 <div id="prog"><span id="progTxt"></span><i><b id="progBar"></b></i></div>
 <div id="brand"><b>Ctrl + Shift + Alt + C</b><small>масштабирование с учётом содержимого</small></div>
 <div id="toast"></div>
@@ -69,10 +71,11 @@ const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; 
 function toast(t){ toastEl.textContent = t; toastEl.style.opacity = 1; clearTimeout(toast.h); toast.h = setTimeout(() => toastEl.style.opacity = 0, 2600); }
 
 /* ---------- настройки ---------- */
-const P = {w: 0.75, h: 1, auto: false, protP: true, protS: true, bg: 0, q: isTouch ? 128 : 176,
-  mode: 0,                                                   // 0 — шаг за шагом с красным швом (по умолчанию), 1 — прямоугольник, как в Photoshop
+const P = {w: 0.75, h: 1, auto: false, protP: true, protS: true, bg: 0, q: isTouch ? 160 : 240,
+  mode: 0,                                                   // 0 — реальное время с красным швом (по умолчанию), 1 — шаг за шагом по снимку, 2 — прямоугольник, как в Photoshop
+  lvX: 0.4, lvY: 0.25, lvSpeed: 20, lvGrow: false, lvRed: true, lvLoop: 2,           // режим 0: цель по X/Y, скорость (швов/с), растяжение, красный шов, повтор (0 нет, 1 заново, 2 туда-обратно)
   stepX: 0.4, stepY: 0.25, stepSpeed: 20, stepRes: isTouch ? 280 : 360, stepGrow: false, stepOrder: 0, stepRed: true, stepPix: true, stepLoop: true};     // stepSpeed — швов в секунду
-const BGS = ['тёмные', 'затемнённый оригинал'], MODES = ['шаг за шагом (красный шов)', 'прямоугольник (как в Photoshop)'];
+const BGS = ['тёмные', 'затемнённый оригинал'], MODES = ['реальное время (красный шов)', 'шаг за шагом (по снимку)', 'прямоугольник (как в Photoshop)'], LOOPS = ['нет', 'заново', 'туда-обратно'];
 const PROT = 700;
 
 /* ---------- алгоритм швов ---------- */
@@ -139,19 +142,19 @@ function makeDemo(){                                              // встро�
 }
 function useImage(canvas, demo){
   src = {kind: 'img', el: canvas, w: canvas.width, h: canvas.height, mirror: false, ver: ++imgVer, demo: !!demo};
-  if (!P.qUser) P.q = isTouch ? 192 : 256;
-  alloc(); requestSeg(); refreshUI(); if (P.mode === 0) STEP.restart();
+  if (!P.qUser) P.q = isTouch ? 192 : 320;
+  alloc(); requestSeg(); refreshUI(); if (P.mode === 1) STEP.restart(); if (P.mode === 0) LIVE.restart();
 }
 function useCamera(){
   if (!camOK || !video.videoWidth) return false;
   src = {kind: 'cam', el: video, w: video.videoWidth, h: video.videoHeight, mirror: true, ver: ++imgVer, demo: false};
-  if (!P.qUser) P.q = isTouch ? 128 : 176;
-  alloc(); refreshUI(); if (P.mode === 0) STEP.restart(); return true;
+  if (!P.qUser) P.q = isTouch ? 160 : 240;
+  alloc(); refreshUI(); if (P.mode === 1) STEP.restart(); if (P.mode === 0) LIVE.restart(); return true;
 }
 async function startCamera(){
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no api');
-    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: isTouch ? 960 : 1280}, height: {ideal: isTouch ? 540 : 720}}, audio: false});
+    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: isTouch ? 1280 : 1920}, height: {ideal: isTouch ? 720 : 1080}}, audio: false});
     video.srcObject = s; await video.play();
     if (!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, {once: true}));
     camOK = true;
@@ -328,42 +331,48 @@ function uploadSource(){
 let lastVT = -1, camN = 0, exporting = false, sizeKey = '';
 function frame(t){
   requestAnimationFrame(frame);
-  if (P.mode === 0){ STEP.frame(t / 1000); return; }
-  if (!gl || !src.el || exporting) return;
+  if (P.mode === 1){ STEP.frame(t / 1000); return; }
+  if (!src.el){ if (P.mode === 0) LIVE.wait(); return; }
+  if (!gl || exporting) return;
   if (src.kind === 'cam' && (video.videoWidth !== src.w || video.videoHeight !== src.h) && video.videoWidth) useCamera();      // камеру повернули
   const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.max(2, Math.round(cv.clientWidth * dpr)), H = Math.max(2, Math.round(cv.clientHeight * dpr));
   if (cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
-  const {sx, sy} = effSize(t / 1000), ts = t / 1000;
+  const ts = t / 1000; let newFrame = false;
   if (src.kind === 'cam'){
-    if (video.currentTime !== lastVT && video.readyState >= 2){
-      lastVT = video.currentTime; camN++; uploadSource();
+    if (video.currentTime !== lastVT && video.readyState >= 2){ lastVT = video.currentTime; camN++; uploadSource(); newFrame = true; }
+  } else if (texVer !== src.ver){ uploadSource(); texVer = src.ver; dirty = true; newFrame = true; }
+  if (P.mode === 0){ LIVE.frame(ts, W, H, newFrame); return; }                // реальное время: сжатие по ходу времени + красный шов
+  const {sx, sy} = effSize(ts);                                                // прямоугольник, как в Photoshop
+  if (src.kind === 'cam'){
+    if (newFrame){
       if (camN % 4 === 0){ updateEnergy(); buildMaps(sx, sy); }                 // швы пересчитываем раз в 4 кадра, дальше карты плавно подтягиваются
       if (P.protP && camN % 3 === 0) requestSeg();
     }
-  } else {
-    if (texVer !== src.ver){ uploadSource(); texVer = src.ver; dirty = true; }
-    if ((dirty || P.auto) && ts - lastCompute > (P.auto ? 0.12 : 0.03)){ dirty = false; lastCompute = ts; updateEnergy(); buildMaps(sx, sy); }
-  }
+  } else if ((dirty || P.auto) && ts - lastCompute > (P.auto ? 0.12 : 0.03)){ dirty = false; lastCompute = ts; updateEnergy(); buildMaps(sx, sy); }
   const n = LW * LH; for (let i = 0; i < n; i++){ MXs[i] += (MXt[i] - MXs[i]) * 0.3; MYs[i] += (MYt[i] - MYs[i]) * 0.3; }
   writeMap();
   draw(W, H, sx, sy, false);
 }
-function draw(W, H, sx, sy, exportMode){
-  gl.viewport(0, 0, W, H);
+function viewRect(W, H, sx, sy, exportMode){                                // где на экране лежит результат (в долях канваса, y вверх)
   let dw, dh;                                                              // размер исходной картинки на экране в долях канваса
   if (exportMode){ dw = 1; dh = 1; }
   else { const ks = src.kind === 'cam' ? Math.max(W / src.w, H / src.h) : Math.min(W / src.w, H / src.h); dw = src.w * ks / W; dh = src.h * ks / H; }
   const rw = exportMode ? 1 : sx * dw, rh = exportMode ? 1 : sy * dh;
-  gl.uniform4f(U.uRect, 0.5 - rw / 2, 0.5 - rh / 2, 0.5 + rw / 2, 0.5 + rh / 2);
-  gl.uniform2f(U.uDisp, dw, dh); gl.uniform2f(U.uMS, LW, LH); gl.uniform1f(U.uBg, P.bg); gl.uniform1f(U.uMirror, src.mirror ? 1 : 0); gl.uniform1f(U.uBorder, exportMode ? 0 : 1);
+  return {dw, dh, rx0: 0.5 - rw / 2, ry0: 0.5 - rh / 2, rx1: 0.5 + rw / 2, ry1: 0.5 + rh / 2};
+}
+function draw(W, H, sx, sy, exportMode){
+  gl.viewport(0, 0, W, H);
+  const v = viewRect(W, H, sx, sy, exportMode);
+  gl.uniform4f(U.uRect, v.rx0, v.ry0, v.rx1, v.ry1);
+  gl.uniform2f(U.uDisp, v.dw, v.dh); gl.uniform2f(U.uMS, LW, LH); gl.uniform1f(U.uBg, P.bg); gl.uniform1f(U.uMirror, src.mirror ? 1 : 0); gl.uniform1f(U.uBorder, exportMode ? 0 : 1);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
 /* ---------- скачать результат ---------- */
 function download(){
-  if (P.mode === 0){ STEP.exportPNG(); return; }
+  if (P.mode === 1){ STEP.exportPNG(); return; }
   if (!gl || !src.el){ toast('Нечего сохранять'); return; }
-  const {sx, sy} = effSize(performance.now() / 1000);
+  const {sx, sy} = P.mode === 0 ? LIVE.size() : effSize(performance.now() / 1000);
   if (src.kind === 'cam') uploadSource();
   updateEnergy(); buildMaps(sx, sy); MXs.set(MXt); MYs.set(MYt); writeMap();            // точная карта, без плавного подтягивания
   let ow = Math.round(sx * src.w), oh = Math.round(sy * src.h); const k = Math.min(1, maxTex() / Math.max(ow, oh));
@@ -516,11 +525,139 @@ const STEP = (() => {
   return {frame, restart, toggle, exportPNG, running: () => running};
 })();
 
+
+/* ---------- РЕАЛЬНОЕ ВРЕМЯ: сжатие по ходу времени + красный шов, картинка в полном разрешении ---------- */
+// Тяжёлое (поиск швов на уменьшенной копии) выполняется в фоновом потоке (Web Worker) и не тормозит кадры, лёгкое (карты и красная линия
+// для нужного числа швов) считается каждый кадр. Видеокарта применяет карты к кадру камеры/фото в полном разрешении.
+// Фазы: сначала сжимаем по ширине (вертикальные швы), потом по высоте (горизонтальные); красная ломаная — последний найденный шов текущей фазы.
+function lvCompute(j, carve){
+  const LW = j.LW, LH = j.LH, n = LW * LH, Ep = j.Ep, sgn = j.grow ? 1 : -1;
+  const orderX = new Int16Array(n), stride = Math.ceil(LW * 1.5) + 2, mxl = new Int16Array(LH * stride);
+  let OW = LW;
+  if (j.kxT > 0){ carve(Ep, LW, LH, j.kxT, orderX); OW = buildSeamLists(orderX, LW, LH, j.kxT, sgn, mxl, stride); }
+  else for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) mxl[y * stride + x] = x;
+  const Et = new Float32Array(LH * OW), orderY = new Int16Array(LH * OW);     // по высоте швы ищем на уже сжатой по ширине картинке
+  for (let x = 0; x < OW; x++) for (let y = 0; y < LH; y++) Et[x * LH + y] = Ep[y * LW + mxl[y * stride + x]];
+  if (j.kyT > 0) carve(Et, LH, OW, j.kyT, orderY);
+  return {id: j.id, LW, LH, grow: j.grow, kxT: j.kxT, kyT: j.kyT, OW, orderX, orderY};
+}
+const LIVE = (() => {
+  const ov = $('cv3'), octx = ov.getContext('2d');
+  let pos = 0, dir = 1, hold = 0.4, running = true, wrap = false, res = null, busy = false, lastReq = -9, lastT = 0, worker = null, workerTried = false, jobId = 0, kxCur = 0, kyCur = 0, sxC = 1, syC = 1;
+  const tgt = () => ({kx: Math.min(Math.floor(LW * 0.5), Math.round(P.lvX * LW)), ky: Math.min(Math.floor(LH * 0.5), Math.round(P.lvY * LH))});
+
+  function getWorker(){
+    if (worker || workerTried) return worker; workerTried = true;
+    try {
+      const code = makeCarver.toString() + '\n' + buildSeamLists.toString() + '\n' + lvCompute.toString() + `
+let carve = null, big = 0;
+onmessage = e => { const j = e.data, n = j.LW * j.LH, bn = Math.ceil(n * 1.6) + 16; if (!carve || big !== bn){ carve = makeCarver(bn); big = bn; } const r = lvCompute(j, carve); postMessage(r, [r.orderX.buffer, r.orderY.buffer]); };`;
+      const w = new Worker(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+      w.onmessage = e => { busy = false; const r = e.data; if (r.LW === LW && r.LH === LH) res = r; };
+      w.onerror = ev => { console.warn('seam worker failed', ev); worker = null; busy = false; };
+      worker = w;
+    } catch (e){ console.warn('no worker', e); worker = null; }
+    return worker;
+  }
+  function request(ts){
+    if (busy) return;
+    updateEnergy();
+    const {kx, ky} = tgt(), job = {id: ++jobId, Ep: Ep.slice(), LW, LH, kxT: kx, kyT: ky, grow: P.lvGrow}, w = getWorker();
+    if (w){ busy = true; w.postMessage(job, [job.Ep.buffer]); }
+    else res = lvCompute(job, carve);                                       // запасной путь, если фоновый поток недоступен
+    lastReq = ts; dirty = false;
+  }
+  // карты «откуда брать пиксель» для текущего числа швов (kxCur по ширине, kyCur по высоте)
+  function buildLive(){
+    if (!res || res.LW !== LW || res.LH !== LH){ for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++){ MXt[y*LW+x] = x; MYt[y*LW+x] = y; } return; }
+    const grow = res.grow, kx = kxCur, ky = kyCur, ox = res.orderX, oy = res.orderY;
+    for (let y = 0; y < LH; y++){
+      const base = y * strideX, r = y * LW; let m = 0;
+      for (let x = 0; x < LW; x++){ const o = ox[r + x]; if (!grow){ if (o >= kx) mxl[base + m++] = x; } else { mxl[base + m++] = x; if (o < kx) mxl[base + m++] = x; } }
+      for (let i = 0; i < LW; i++){ const p = i / (LW - 1) * (m - 1), i0 = Math.floor(p), i1 = Math.min(m - 1, i0 + 1), t = p - i0; MXt[y*LW+i] = mxl[base+i0] * (1 - t) + mxl[base+i1] * t; }
+    }
+    if (ky > 0){
+      const OWT = res.OW, cLen = new Int16Array(OWT);
+      for (let xo = 0; xo < OWT; xo++){
+        const base = xo * strideY, r = xo * LH; let m = 0;
+        for (let y = 0; y < LH; y++){ const o = oy[r + y]; if (!grow){ if (o >= ky) myl[base + m++] = y; } else { myl[base + m++] = y; if (o < ky) myl[base + m++] = y; } }
+        cLen[xo] = m;
+      }
+      for (let i = 0; i < LW; i++){
+        const xo = Math.round(i / (LW - 1) * (OWT - 1)), base = xo * strideY, m = cLen[xo];
+        for (let j = 0; j < LH; j++){ const p = j / (LH - 1) * (m - 1), j0 = Math.floor(p), j1 = Math.min(m - 1, j0 + 1), t = p - j0; MYt[j*LW+i] = myl[base+j0] * (1 - t) + myl[base+j1] * t; }
+      }
+    } else for (let y = 0; y < LH; y++) for (let x = 0; x < LW; x++) MYt[y*LW+x] = y;
+  }
+  // красная ломаная: последний шов активной фазы, в координатах результата (u вправо, v вниз, 0..1)
+  function seamPoints(){
+    if (!res || res.LW !== LW || res.LH !== LH) return null;
+    const grow = res.grow, pts = [];
+    if (kyCur > 0){
+      const s = kyCur - 1, OWT = res.OW, oy = res.orderY, OH = LH + (grow ? kyCur : -kyCur);
+      for (let xo = 0; xo < OWT; xo++){
+        const r = xo * LH; let ys = -1, cnt = 0;
+        for (let y = 0; y < LH; y++){ const o = oy[r + y]; if (o === s){ ys = y; break; } if (grow ? o < kyCur : o >= kyCur) cnt++; }
+        if (ys >= 0) pts.push([(xo + 0.5) / OWT, ((grow ? ys + cnt : cnt) + 0.5) / OH]);
+      }
+    } else if (kxCur > 0){
+      const s = kxCur - 1, ox = res.orderX, OW = LW + (grow ? kxCur : -kxCur);
+      for (let y = 0; y < LH; y++){
+        const r = y * LW; let xs = -1, cnt = 0;
+        for (let x = 0; x < LW; x++){ const o = ox[r + x]; if (o === s){ xs = x; break; } if (grow ? o < kxCur : o >= kxCur) cnt++; }
+        if (xs >= 0) pts.push([((grow ? xs + cnt : cnt) + 0.5) / OW, (y + 0.5) / LH]);
+      }
+    } else return null;
+    return pts;
+  }
+  function drawOverlay(W, H, sx, sy){
+    if (ov.width !== W || ov.height !== H){ ov.width = W; ov.height = H; } else octx.clearRect(0, 0, W, H);
+    if (!P.lvRed) return;
+    const pts = seamPoints(); if (!pts || pts.length < 2) return;
+    const r = viewRect(W, H, sx, sy, false), w = r.rx1 - r.rx0, h = r.ry1 - r.ry0, dpr = Math.min(devicePixelRatio || 1, 2);
+    octx.lineWidth = 2 * dpr; octx.strokeStyle = '#ff3b3b'; octx.lineJoin = 'round'; octx.beginPath();
+    pts.forEach((p, i) => { const X = (r.rx0 + p[0] * w) * W, Y = (1 - (r.ry0 + (1 - p[1]) * h)) * H; i ? octx.lineTo(X, Y) : octx.moveTo(X, Y); });
+    octx.stroke();
+  }
+  function frame(ts, W, H, newFrame){
+    const dt = Math.min(0.1, Math.max(0, ts - lastT)); lastT = ts;
+    const {kx: kxT, ky: kyT} = tgt(), total = kxT + kyT;
+    if (src.kind === 'cam'){ if (ts - lastReq > 0.12 || dirty) request(ts); if (P.protP && newFrame && camN % 3 === 0) requestSeg(); }
+    else if (dirty || !res) request(ts);
+    if (res && running && total > 0){                                          // ход времени: сколько швов уже «убрано»
+      if (hold > 0) hold -= dt;
+      else {
+        pos += dir * P.lvSpeed * dt;
+        if (pos >= total){ pos = total; if (P.lvLoop === 2){ dir = -1; hold = 1.0; } else if (P.lvLoop === 1){ hold = 1.0; wrap = true; } }
+        else if (pos <= 0 && dir < 0){ pos = 0; dir = 1; hold = 0.8; }
+      }
+      if (wrap && hold <= 0){ pos = 0; wrap = false; }
+    }
+    pos = cl(pos, 0, Math.max(total, 0));
+    kxCur = res ? Math.min(Math.round(Math.min(pos, kxT)), res.kxT) : 0;
+    kyCur = res && kxCur === res.kxT ? Math.min(Math.round(Math.max(0, pos - kxT)), res.kyT) : 0;
+    buildLive();
+    const n = LW * LH; for (let i = 0; i < n; i++){ MXs[i] += (MXt[i] - MXs[i]) * 0.35; MYs[i] += (MYt[i] - MYs[i]) * 0.35; }
+    writeMap();
+    const sg = P.lvGrow ? 1 : -1; sxC = (LW + sg * kxCur) / LW; syC = (LH + sg * kyCur) / LH;
+    draw(W, H, sxC, syC, false); drawOverlay(W, H, sxC, syC);
+  }
+  function wait(){
+    const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.max(2, Math.round(ov.clientWidth * dpr)), H = Math.max(2, Math.round(ov.clientHeight * dpr));
+    if (ov.width !== W || ov.height !== H){ ov.width = W; ov.height = H; } else octx.clearRect(0, 0, W, H);
+    octx.fillStyle = 'rgba(255,255,255,.55)'; octx.font = `600 ${16 * dpr}px system-ui,sans-serif`; octx.textAlign = 'center'; octx.fillText('Включаю камеру…', W / 2, H / 2);
+  }
+  function restart(){ pos = 0; dir = 1; hold = 0.4; wrap = false; res = null; dirty = true; }
+  return {frame, wait, restart, toggle: () => { running = !running; }, running: () => running, size: () => ({sx: sxC, sy: syC}),
+          dbg: () => ({kxCur, kyCur, pos, res, seamPoints, buildLive, setCur: (a, b) => { kxCur = a; kyCur = b; }})};
+})();
+
 function modeChanged(){
-  const step = P.mode === 0;
-  cv.style.display = step ? 'none' : 'block'; $('cv2').style.display = step ? 'block' : 'none'; $('prog').style.display = step ? 'block' : 'none';
+  const step = P.mode === 1, live = P.mode === 0;
+  cv.style.display = step ? 'none' : 'block'; $('cv2').style.display = step ? 'block' : 'none'; $('cv3').style.display = live ? 'block' : 'none'; $('prog').style.display = step ? 'block' : 'none';
   if (step) STEP.restart();
-  dirty = true; buildChips();
+  if (live) LIVE.restart();
+  dirty = true; buildChips(); layout();
 }
 
 /* ---------- панель ---------- */
@@ -528,8 +665,23 @@ function chipDefs(){
   const pct = v => Math.round(v * 100) + '%';
   const R = (l, key, min, max, step, fmt) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; dirty = true; }}, fmt});
   const RS = (l, key, min, max, step, fmt) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; STEP.restart(); }}, fmt});
-  const head = [{l: () => 'Режим: ' + MODES[P.mode], act: () => { P.mode = P.mode ? 0 : 1; modeChanged(); }}];
+  const head = [{l: () => 'Режим: ' + MODES[P.mode], act: () => { P.mode = (P.mode + 1) % 3; modeChanged(); }}];
+  const RL = (l, key, min, max, step, fmt) => ({l, range: {min, max, step, get: () => P[key], set: v => { P[key] = v; dirty = true; }}, fmt});
+  const q = {l: 'Точность швов', range: {min: 128, max: 480, step: 16, get: () => P.q, set: v => { P.q = v; P.qUser = true; clearTimeout(chipDefs.t); chipDefs.t = setTimeout(() => { if (src.el){ alloc(); requestSeg(); if (P.mode === 0) LIVE.restart(); } }, 250); }}, fmt: v => v};
   if (P.mode === 0) return [...head,
+    {l: () => LIVE.running() ? 'Стоп' : 'Старт', act: () => LIVE.toggle()},
+    {l: 'Заново', act: () => LIVE.restart()},
+    {l: () => 'Тип: ' + (P.lvGrow ? 'растяжение' : 'сжатие'), act: () => { P.lvGrow = !P.lvGrow; LIVE.restart(); }},
+    RL('По X', 'lvX', 0, 0.5, 0.01, pct), RL('По Y', 'lvY', 0, 0.5, 0.01, pct),
+    {l: 'Скорость, швов/с', range: {min: 2, max: 120, step: 2, get: () => P.lvSpeed, set: v => P.lvSpeed = v}, fmt: v => v},
+    {l: () => 'Повтор: ' + LOOPS[P.lvLoop], act: () => { P.lvLoop = (P.lvLoop + 1) % 3; }},
+    {l: 'Красный шов', act: () => { P.lvRed = !P.lvRed; }, on: () => P.lvRed},
+    {l: 'Защита людей', act: () => { P.protP = !P.protP; if (P.protP) requestSeg(); dirty = true; }, on: () => P.protP},
+    {l: 'Защита кожи', act: () => { P.protS = !P.protS; dirty = true; }, on: () => P.protS},
+    {l: () => 'Поля: ' + BGS[P.bg], act: () => { P.bg = (P.bg + 1) % 2; }},
+    q
+  ];
+  if (P.mode === 1) return [...head,
     {l: () => STEP.running() ? 'Стоп' : 'Старт', act: () => STEP.toggle()},
     {l: 'Заново', act: () => STEP.restart()},
     {l: () => 'Тип: ' + (P.stepGrow ? 'растяжение' : 'сжатие'), act: () => { P.stepGrow = !P.stepGrow; STEP.restart(); }},
@@ -549,7 +701,7 @@ function chipDefs(){
     {l: 'Защита людей', act: () => { P.protP = !P.protP; if (P.protP) requestSeg(); dirty = true; }, on: () => P.protP},
     {l: 'Защита кожи', act: () => { P.protS = !P.protS; dirty = true; }, on: () => P.protS},
     {l: () => 'Поля: ' + BGS[P.bg], act: () => { P.bg = (P.bg + 1) % 2; }},
-    {l: 'Точность швов', range: {min: 96, max: 320, step: 16, get: () => P.q, set: v => { P.q = v; P.qUser = true; clearTimeout(chipDefs.t); chipDefs.t = setTimeout(() => { if (src.el){ alloc(); requestSeg(); } }, 250); }}, fmt: v => v},
+    q,
     {l: 'Сбросить', act: () => { Object.assign(P, {w: 1, h: 1, auto: false}); dirty = true; }, rebuild: true}
   ];
 }
@@ -575,7 +727,7 @@ function refreshUI(){
   $('bCam').classList.toggle('on', src.kind === 'cam');
   layout();
 }
-function layout(){ const b = document.body.classList.contains('noui') ? '0px' : bar.offsetHeight + 'px'; cv.style.bottom = b; $('cv2').style.bottom = b; }
+function layout(){ const b = document.body.classList.contains('noui') ? '0px' : bar.offsetHeight + 'px'; cv.style.bottom = b; $('cv2').style.bottom = b; $('cv3').style.bottom = b; }
 addEventListener('resize', layout);
 
 $('bCam').onclick = () => { userChose = false; if (!camOK){ toast('Запускаю камеру…'); startCamera(); } else if (!useCamera()) toast('Камера ещё не готова'); };
@@ -589,8 +741,10 @@ addEventListener('paste', e => { const it = [...(e.clipboardData ? e.clipboardDa
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'h'){ document.body.classList.toggle('noui'); layout(); }
-  if (P.mode === 0 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); STEP.toggle(); refreshUI(); }
-  if (P.mode === 0 && (k === 'r' || k === 'к')) STEP.restart();
+  if (P.mode === 1 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); STEP.toggle(); refreshUI(); }
+  if (P.mode === 1 && (k === 'r' || k === 'к')) STEP.restart();
+  if (P.mode === 0 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); LIVE.toggle(); refreshUI(); }
+  if (P.mode === 0 && (k === 'r' || k === 'к')) LIVE.restart();
   if (k === 'u' || k === 'г') fileIn.click();
   if (k === 's' || k === 'ы') download();
   if (k === 'c' || k === 'с') $('bCam').click();
