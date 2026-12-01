@@ -38,7 +38,7 @@ const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; 
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 
 /* настройки растра */
-let fxStr = 1, dotPx = 9, dotInv = false, fxMode = 'halftone';
+let fxStr = 1, dotPx = 6, dotInv = false, fxMode = 'raster';
 let ghostMode = 'auto'; // авто: модель появляется, если детектор не видит людей 30 секунд
 
 const VERT = `attribute vec2 a; varying vec2 vUv;
@@ -56,8 +56,8 @@ uniform float uTime, uStr, uCell, uInv, uDpr, uMode;
 vec2 toImg(vec2 uv){ return (uv - 0.5) * uCover + 0.5; }
 vec3 vid(vec2 p){ return texture2D(uVid, vec2(1.0 - p.x, p.y)).rgb; }
 float fld(vec2 p){ return texture2D(uField, p).r; }
-// Один цветной канал печатается своей растровой сеткой — как в многокрасочной полиграфии.
-vec2 neonLayer(vec2 s, float angle, float channel, float cell, float str, float time, float seed){
+// Три смещённые цветоделённые формы: плотная печатная сетка с лёгкой хроматической аберрацией.
+vec2 neonLayer(vec2 s, float angle, float channel, float cell, float str, float time, float seed, vec2 chromaShift){
   float ca = cos(angle), sa = sin(angle);
   vec2 centered = s - 0.5 * uRes;
   vec2 gq = vec2(ca * centered.x - sa * centered.y,
@@ -66,19 +66,27 @@ vec2 neonLayer(vec2 s, float angle, float channel, float cell, float str, float 
   vec2 qCell = id * cell;
   vec2 cp = vec2(ca * qCell.x + sa * qCell.y,
                  -sa * qCell.x + ca * qCell.y) + 0.5 * uRes;
-  vec2 sampleUv = cp / uRes;
+  vec2 sampleUv = cp / uRes + chromaShift / uRes;
   vec2 pi = toImg(sampleUv);
   vec3 col = vid(pi);
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
   float tone = channel < 0.5 ? col.r : (channel < 1.5 ? col.g : col.b);
-  float motion = fld(pi);
-  tone = clamp((tone - 0.035) * 1.24, 0.0, 1.0);
+  // Чуть расширяем цветовые полутона, оставляя глубокие тени чёрными.
+  tone = pow(clamp((tone - 0.045) * 1.42, 0.0, 1.0), 0.88);
+  // В синих тенях появляется холодный печатный край, но чёрные провалы не заливаются.
+  if (channel > 1.5) {
+    float shadowBlue = (1.0 - smoothstep(0.025, 0.30, lum)) * smoothstep(0.008, 0.11, col.b);
+    tone = max(tone, shadowBlue * 0.28);
+  }
   if (uInv > 0.5) tone = 1.0 - tone;
-  float radius = 0.59 * cell * sqrt(tone);
-  radius *= 1.0 + motion * 1.05 * str;
-  radius += motion * 0.22 * cell * str * (0.5 + 0.5 * sin(time * 9.0 + length(id) * 0.55 + seed));
+  float motion = fld(pi);
+  float radius = 0.625 * cell * sqrt(tone);
+  radius *= 1.0 + motion * 0.88 * str;
+  radius += motion * 0.14 * cell * str * (0.5 + 0.5 * sin(time * 8.0 + length(id) * 0.52 + seed));
   float dist = length(gq - id) * cell;
-  float core = 1.0 - smoothstep(radius - uDpr, radius + uDpr, dist);
-  float halo = 1.0 - smoothstep(radius + uDpr, radius + 5.0 * uDpr, dist);
+  float aa = max(0.8 * uDpr, 0.65);
+  float core = 1.0 - smoothstep(radius - aa, radius + aa, dist);
+  float halo = 1.0 - smoothstep(radius + 0.35 * uDpr, radius + 4.2 * uDpr, dist);
   return vec2(core, halo);
 }
 void main(){
@@ -103,17 +111,20 @@ void main(){
     gl_FragColor = vec4(mix(bg, ink, dotM), 1.0);
     return;
   }
-  // Neon halftone: RGB source separations printed as offset cyan, magenta and acid-lime inks.
-  vec2 r = neonLayer(s, 0.261799, 0.0, cell, uStr, uTime, 0.0); // 15°
-  vec2 g = neonLayer(s, 1.308997, 1.0, cell, uStr, uTime, 1.7); // 75°
-  vec2 b = neonLayer(s, 0.0, 2.0, cell, uStr, uTime, 3.1);       // 0°
-  vec3 bg = uInv > 0.5 ? vec3(0.91,0.94,0.96) : vec3(0.008,0.006,0.025);
-  vec3 pink  = uInv > 0.5 ? vec3(0.58,0.02,0.28) : vec3(1.00,0.035,0.48);
-  vec3 lime  = uInv > 0.5 ? vec3(0.20,0.38,0.015) : vec3(0.55,1.00,0.015);
-  vec3 cyan  = uInv > 0.5 ? vec3(0.00,0.30,0.43) : vec3(0.00,0.88,1.00);
-  vec3 glow = pink*r.y*0.16 + lime*g.y*0.16 + cyan*b.y*0.16;
-  vec3 ink = pink*r.x + lime*g.x + cyan*b.x;
-  gl_FragColor = vec4(clamp(bg + glow + ink, 0.0, 1.0), 1.0);
+  // Neon print halftone: CMYK-like RGB separations, slightly mis-registered like the reference.
+  // The screens use separate angles and sub-pixel offsets to create cyan/red/yellow edge fringes.
+  vec2 r = neonLayer(s, 0.261799, 0.0, cell, uStr, uTime, 0.0, vec2(1.15, -0.25)); // 15° red-magenta
+  vec2 g = neonLayer(s, 1.308997, 1.0, cell, uStr, uTime, 1.7, vec2(-0.65, 0.75)); // 75° yellow-lime
+  vec2 b = neonLayer(s, 0.0, 2.0, cell, uStr, uTime, 3.1, vec2(-0.45, -0.85));    // blue-cyan
+  vec3 bg = uInv > 0.5 ? vec3(0.93,0.95,0.96) : vec3(0.003,0.006,0.014);
+  vec3 redInk    = uInv > 0.5 ? vec3(0.48,0.035,0.13) : vec3(1.00,0.018,0.20);
+  vec3 yellowInk = uInv > 0.5 ? vec3(0.42,0.45,0.025) : vec3(0.92,1.00,0.005);
+  vec3 blueInk   = uInv > 0.5 ? vec3(0.015,0.27,0.48) : vec3(0.012,0.28,1.00);
+  vec3 glow = redInk*r.y*0.23 + yellowInk*g.y*0.20 + blueInk*b.y*0.24;
+  vec3 ink  = redInk*r.x + yellowInk*g.x + blueInk*b.x;
+  // Soft phosphor bloom around the printed dots, without washing out their hard edges.
+  vec3 bloom = glow * (uInv > 0.5 ? 0.28 : 0.62);
+  gl_FragColor = vec4(clamp(bg + bloom + ink, 0.0, 1.0), 1.0);
 }`;
 
 const FX = (() => {
@@ -269,7 +280,7 @@ const chipDefs = [
   {l: () => 'Режим: ' + (fxMode === 'halftone' ? 'Neon Halftone' : 'Растр'),
    act: () => { fxMode = fxMode === 'halftone' ? 'raster' : 'halftone'; }, on: () => fxMode === 'halftone'},
   {l: 'Сила', range: {min: 0.3, max: 2, step: 0.1, get: () => fxStr, set: v => fxStr = v}},
-  {l: 'Размер', range: {min: 5, max: 28, step: 1, get: () => dotPx, set: v => dotPx = v}},
+  {l: 'Размер', range: {min: 4, max: 28, step: 1, get: () => dotPx, set: v => dotPx = v}},
   {l: 'Светлый фон', act: () => { dotInv = !dotInv; }, on: () => dotInv},
   {l: () => 'Модель: ' + (ghostMode === 'auto' ? 'авто' : ghostMode === 'on' ? 'всегда' : 'выкл'),
    act: () => { ghostMode = ghostMode === 'auto' ? 'on' : ghostMode === 'on' ? 'off' : 'auto'; }}
@@ -303,7 +314,7 @@ addEventListener('keydown', e => {
   if (k === '=' || k === '+') fxStr = Math.min(2, +(fxStr + 0.1).toFixed(1));
   if (k === 'z' || k === 'я') dotInv = !dotInv;
   if (k === 'h' || k === 'р') fxMode = fxMode === 'halftone' ? 'raster' : 'halftone';
-  if (k === ',') dotPx = Math.max(5, dotPx - 1);
+  if (k === ',') dotPx = Math.max(4, dotPx - 1);
   if (k === '.') dotPx = Math.min(28, dotPx + 1);
   if (k === 'g' || k === 'п') ghostMode = ghostMode === 'auto' ? 'on' : ghostMode === 'on' ? 'off' : 'auto';
   buildChips();
