@@ -129,8 +129,9 @@ void main(){
 
 const FX = (() => {
   let gl = null, U = {}, vidTex, fieldTex, ready = false;
-  let FW = 128, FH = 72, fctx, fieldData, prevG, acc, bl, tmp, hasPrev = false, lastT = 0;
+  let FW = 128, FH = 72, fctx, fieldData, prevG, acc, bl, tmp, hasPrev = false;
   let comp, cctx, presence = 0, quiet = 0;
+  let compW = 0, compH = 0, texW = 0, texH = 0, fieldTexReady = false, lastFieldAt = 0;
 
   function boxBlur(src, dst, w, h, r){
     const inv = 1 / (2 * r + 1);
@@ -145,7 +146,10 @@ const FX = (() => {
   }
   function setup(vw, vh){
     if (!gl){
-      gl = cv.getContext('webgl', {antialias: false, alpha: false});
+      gl = cv.getContext('webgl', {
+        antialias: false, alpha: false, depth: false, stencil: false,
+        preserveDrawingBuffer: false, powerPreference: 'high-performance'
+      });
       if (!gl) return false;
       const sh = (type, src) => { const o = gl.createShader(type); gl.shaderSource(o, src); gl.compileShader(o);
         if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
@@ -162,14 +166,26 @@ const FX = (() => {
       vidTex = mkTex(0); fieldTex = mkTex(1);
       gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uField, 1);
     }
-    const k = 128 / Math.max(vw, vh);
+    const fieldMax = isTouch ? 96 : 128;
+    const k = fieldMax / Math.max(vw, vh);
     FW = Math.max(16, Math.round(vw * k)); FH = Math.max(16, Math.round(vh * k));
     const n = FW * FH;
     fctx = mk(FW, FH).getContext('2d', {willReadFrequently: true});
-    fieldData = new Uint8Array(n * 4); for (let i = 0; i < n; i++) fieldData[i*4+3] = 255;
+    // WebGL1 LUMINANCE texture stores only the motion value, not unused RGBA channels.
+    fieldData = new Uint8Array(n);
     prevG = new Float32Array(n); acc = new Float32Array(n); bl = new Float32Array(n); tmp = new Float32Array(n);
-    comp = mk(vw, vh); cctx = comp.getContext('2d', {willReadFrequently: false});
-    presence = 0; quiet = 0;
+    const maxSide = isTouch ? 640 : 1280;
+    const scale = Math.min(1, maxSide / Math.max(vw, vh));
+    compW = Math.max(1, Math.round(vw * scale));
+    compH = Math.max(1, Math.round(vh * scale));
+    comp = mk(compW, compH); cctx = comp.getContext('2d', {willReadFrequently: false});
+    texW = compW; texH = compH; fieldTexReady = false;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vidTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, comp);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, FW, FH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
+    fieldTexReady = true;
+    presence = 0; quiet = 0; lastFieldAt = 0;
     hasPrev = false; ready = true;
     return true;
   }
@@ -202,22 +218,43 @@ const FX = (() => {
     }
     hasPrev = true;
     boxBlur(acc, bl, FW, FH, 1); boxBlur(bl, bl, FW, FH, 1);
-    for (let i = 0; i < n; i++) fieldData[i*4] = clamp(bl[i] * 1.8) * 255;
+    for (let i = 0; i < n; i++) fieldData[i] = Math.round(clamp(bl[i] * 1.8) * 255);
   }
-  function frame(t){
+  function frame(t, dt, nowMs){
     if (!video.videoWidth) return;
     if (!ready && !setup(video.videoWidth, video.videoHeight)) return;
-    const dt = Math.min(0.1, Math.max(0.001, t - lastT)); lastT = t;
-    const dpr = Math.min(devicePixelRatio || 1, 2), W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
+    dt = Math.min(0.12, Math.max(0.001, dt));
+    const dpr = isTouch ? Math.min(devicePixelRatio || 1, 1.25) : Math.min(devicePixelRatio || 1, 2);
+    const W = Math.round(innerWidth * dpr), H = Math.round(innerHeight * dpr);
     if (cv.width !== W || cv.height !== H){ cv.width = W; cv.height = H; }
     gl.viewport(0, 0, W, H);
+
     rawMotion(dt);
-    buildComp(dt);
-    updateField(dt);
+    buildComp(dt); // silhouette and camera texture are refreshed at the display frame rate
+
+    // Motion estimation is independent from rendering and only runs at 15 Hz on touch devices.
+    const fieldInterval = isTouch ? 1000 / 15 : 1000 / 30;
+    if (!lastFieldAt || nowMs - lastFieldAt >= fieldInterval){
+      const fieldDt = lastFieldAt ? Math.min(0.2, (nowMs - lastFieldAt) / 1000) : dt;
+      updateField(fieldDt);
+      lastFieldAt = nowMs;
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+      if (!fieldTexReady){
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, FW, FH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
+        fieldTexReady = true;
+      } else {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FW, FH, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
+      }
+    }
+
+    // Allocate the camera texture once; subsequent frames update its storage in place.
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vidTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, comp);   // всегда свежий кадр: силуэт анимируется, даже если само видео не изменилось
-    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, fieldData);
+    if (texW !== comp.width || texH !== comp.height){
+      texW = comp.width; texH = comp.height;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, comp);
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, comp);
+    }
     const a = video.videoWidth / video.videoHeight, A = W / H;
     gl.uniform2f(U.uCover, a > A ? A / a : 1, a > A ? 1 : a / A);
     gl.uniform2f(U.uRes, W, H); gl.uniform1f(U.uDpr, dpr);
@@ -230,15 +267,21 @@ const FX = (() => {
   return {frame, reset};
 })();
 
-let started = false, vKey = '';
+let started = false, vKey = '', lastFrameAt = 0;
+const targetFrameMs = isTouch ? 1000 / 30 : 1000 / 60;
 function loop(now){
   requestAnimationFrame(loop);
   if (!started) return;
+  if (lastFrameAt && now - lastFrameAt < targetFrameMs - 1) return;
+  const dt = lastFrameAt ? (now - lastFrameAt) / 1000 : targetFrameMs / 1000;
+  lastFrameAt = now;
   if (video.videoWidth){
     const k = video.videoWidth + 'x' + video.videoHeight;
     if (k !== vKey){ if (vKey) FX.reset(); vKey = k; }
   }
-  try { FX.frame(now / 1000); } catch (e){ console.warn(e); }
+  // Reuse the render loop for throttled person detection instead of running a second RAF loop.
+  if (typeof window.detectPeople === 'function') window.detectPeople(now);
+  try { FX.frame(now / 1000, dt, now); } catch (e){ console.warn(e); }
 }
 requestAnimationFrame(loop);
 
@@ -246,7 +289,7 @@ requestAnimationFrame(loop);
 const err = $('err'), msg = $('msg'), retry = $('retry');
 async function getCam(){
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ const e = new Error('no api'); e.name = 'NoApi'; throw e; }
-  const w = isTouch ? 960 : 1280, h = isTouch ? 540 : 720;
+  const w = isTouch ? 640 : 1280, h = isTouch ? 360 : 720;
   const tries = [{video: {facingMode: 'user', width: {ideal: w}, height: {ideal: h}}, audio: false}, {video: {facingMode: 'user'}, audio: false}, {video: true, audio: false}];
   let lastErr;
   for (const c of tries){
@@ -387,7 +430,7 @@ async function initPersonDetector() {
       },
       runningMode: 'VIDEO',
       scoreThreshold: 0.35,
-      maxResults: 10,
+      maxResults: isTouch ? 5 : 10,
       categoryAllowlist: ['person']
     });
     tracker.detector = detector;
@@ -408,7 +451,7 @@ async function initPersonDetector() {
         },
         runningMode: 'VIDEO',
         scoreThreshold: 0.35,
-        maxResults: 10,
+        maxResults: isTouch ? 5 : 10,
         categoryAllowlist: ['person']
       });
       tracker.ready = true;
@@ -425,7 +468,7 @@ function detectPeople() {
   const tracker = window.PERSON_TRACKER;
   if (!tracker || !tracker.ready || !video.videoWidth) return;
   const nowMs = performance.now();
-  if (nowMs - tracker.lastRun < 350) return;
+  if (nowMs - tracker.lastRun < (isTouch ? 600 : 350)) return;
   tracker.lastRun = nowMs;
   try {
     const result = tracker.detector.detectForVideo(video, nowMs);
@@ -452,11 +495,7 @@ if (video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && video.videoWidth) 
   startPeopleDetection();
 }
 
-// Проверяем людей независимо от перерисовки эффекта.
-(function detectionLoop() {
-  detectPeople();
-  requestAnimationFrame(detectionLoop);
-})();
+// Проверка людей вызывается из общего цикла отрисовки и ограничена интервалом 600 мс на touch-устройствах.
 </script>
 </body>
 </html>
