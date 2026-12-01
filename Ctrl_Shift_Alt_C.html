@@ -3,23 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e0f13">
 <title>Ctrl + Shift + Alt + C — масштабирование с учётом содержимого</title>
 <style>
   html,body{margin:0;height:100%;height:100dvh;background:#0e0f13;overflow:hidden;font-family:system-ui,-apple-system,Segoe UI,sans-serif;color:#fff;-webkit-tap-highlight-color:transparent;touch-action:manipulation;-webkit-user-select:none;user-select:none}
-  #cv,#cv2{position:absolute;left:0;top:0;width:100%;bottom:150px;height:auto;display:block}
+  #cv,#cv2{position:absolute;inset:0;width:100%;height:100%;display:block}
   #cv2{display:none}
-  #cv3{position:absolute;left:0;top:0;width:100%;bottom:150px;display:none;pointer-events:none;z-index:2}
-  #prog{position:absolute;left:14px;top:62px;z-index:4;display:none;width:min(300px,60vw);pointer-events:none;font:12px/1.2 ui-monospace,Menlo,Consolas,monospace}
+  #cv3{position:absolute;inset:0;width:100%;height:100%;display:none;pointer-events:none;z-index:2}
+  #prog{position:absolute;left:max(14px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 52px);z-index:4;display:none;width:min(300px,60vw);pointer-events:none;font:12px/1.2 ui-monospace,Menlo,Consolas,monospace}
   #prog i{display:block;height:3px;background:rgba(255,255,255,.18);margin-top:6px} #prog i b{display:block;height:100%;width:0;background:#fff}
   video{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1}
-  #brand{position:absolute;left:14px;top:10px;z-index:4;pointer-events:none;line-height:1.15}
+  #brand{position:absolute;left:max(14px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));z-index:4;pointer-events:none;line-height:1.15}
   #brand b{font-size:17px;letter-spacing:.2px}
   #brand small{display:block;font-size:11px;opacity:.55;margin-top:2px}
   #toast{position:absolute;right:12px;top:10px;font-size:13px;opacity:0;transition:opacity .4s;z-index:6;pointer-events:none;background:rgba(0,0,0,.6);padding:6px 11px;border-radius:8px;max-width:70vw}
   #drop{position:absolute;inset:0;z-index:8;display:none;align-items:center;justify-content:center;background:rgba(14,15,19,.85);font-size:22px;font-weight:700;border:3px dashed #ff5a8a;box-sizing:border-box}
   body.dragging #drop{display:flex}
-  #bar{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;align-items:center;gap:9px;padding:10px 10px max(12px,env(safe-area-inset-bottom));background:#15161c;border-top:1px solid rgba(255,255,255,.08)}
-  body.noui #bar,body.noui #brand,body.noui #prog{display:none} body.noui #cv,body.noui #cv2,body.noui #cv3{bottom:0}
+  #bar{position:absolute;left:0;right:0;bottom:0;z-index:6;display:flex;flex-direction:column;align-items:center;gap:9px;padding:38px 10px max(12px,env(safe-area-inset-bottom));background:linear-gradient(rgba(14,15,19,0),rgba(14,15,19,.55) 30%,rgba(14,15,19,.88));transition:opacity .45s}
+  body.idle #bar{opacity:0;pointer-events:none}
+  body.noui #bar,body.noui #brand,body.noui #prog{display:none}
   #chips{display:flex;gap:8px;overflow-x:auto;max-width:100%;padding:2px 4px;scrollbar-width:none}
   #chips::-webkit-scrollbar{display:none}
   #chips button,#chips label{flex:none;font:600 14px system-ui,sans-serif;display:flex;align-items:center;gap:7px;padding:9px 15px;border:0;border-radius:20px;color:#fff;background:rgba(255,255,255,.14);cursor:pointer;white-space:nowrap}
@@ -28,6 +32,7 @@
   #main{display:flex;gap:8px;width:min(720px,100%)}
   #main button{flex:1;min-height:48px;font:700 15px system-ui,sans-serif;border:0;border-radius:14px;color:#fff;background:rgba(255,255,255,.14);cursor:pointer;padding:0 10px}
   #main button.hot{background:#ff5a8a;color:#210}
+  #main #bFs{flex:0 0 52px;font-size:20px;padding:0}
   #main button.on{background:#fff;color:#111}
   button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 </style>
@@ -46,6 +51,7 @@
     <button id="bCam">Камера</button>
     <button id="bUp">Загрузить изображение</button>
     <button id="bDl" class="hot">Скачать PNG</button>
+    <button id="bFs" title="Полный экран">⛶</button>
   </div>
 </div>
 <input type="file" id="file" accept="image/*" hidden>
@@ -151,11 +157,21 @@ function useCamera(){
   if (!P.qUser) P.q = isTouch ? 160 : 240;
   alloc(); refreshUI(); if (P.mode === 1) STEP.restart(); if (P.mode === 0) LIVE.restart(); return true;
 }
+let camStream = null, camStarting = false;
+async function openStream(){
+  const portrait = innerHeight > innerWidth, long = isTouch ? 1280 : 1920, short = isTouch ? 720 : 1080;
+  const base = {facingMode: 'user', width: {ideal: portrait ? short : long}, height: {ideal: portrait ? long : short}};     // на вертикальном экране просим вертикальный кадр
+  const gum = v => navigator.mediaDevices.getUserMedia({video: v, audio: false});
+  try { return await gum({...base, aspectRatio: {ideal: innerWidth / innerHeight}}); }                                     // формат кадра = формат экрана
+  catch (e){ if (e.name === 'NotAllowedError' || e.name === 'SecurityError') throw e; return await gum(base); }
+}
 async function startCamera(){
+  if (camStarting) return; camStarting = true;
   try {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error('no api');
-    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: isTouch ? 1280 : 1920}, height: {ideal: isTouch ? 720 : 1080}}, audio: false});
-    video.srcObject = s; await video.play();
+    if (camStream) camStream.getTracks().forEach(t => t.stop());
+    camStream = await openStream();
+    video.srcObject = camStream; await video.play();
     if (!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, {once: true}));
     camOK = true;
     await new Promise(r => setTimeout(r, 500));                    // даём камере выставить экспозицию, чтобы первый снимок не был тёмным
@@ -166,7 +182,13 @@ async function startCamera(){
     if (src.kind === 'none'){ useImage(makeDemo(), true); toast('Камера недоступна — показываю пример. Можно загрузить своё изображение.'); }
     else toast('Камера недоступна');
   }
+  camStarting = false;
 }
+let lastPortrait = innerHeight > innerWidth, rotT = 0;
+addEventListener('resize', () => {                                  // телефон повернули — просим у камеры кадр новой ориентации
+  if (!isTouch) return; const p = innerHeight > innerWidth;
+  if (p !== lastPortrait){ lastPortrait = p; clearTimeout(rotT); rotT = setTimeout(() => { if (camOK) startCamera(); }, 450); }
+});
 function loadFile(file){
   if (!file || !file.type.startsWith('image/')){ toast('Это не изображение'); return; }
   const url = URL.createObjectURL(file), im = new Image();
@@ -246,7 +268,7 @@ function initGL(){
 /* ---------- карты швов ---------- */
 let LW = 0, LH = 0, sx2d, mx2d, gray, Es, pm, skin, Ep, order, orderY, Et, mxl, myl, MXt, MYt, MXs, MYs, mapBytes, carve, strideX = 0, strideY = 0, alphaMode = null, firstE = true, dirty = true, lastCompute = 0;
 function alloc(){
-  LW = P.q; LH = Math.max(16, Math.round(LW * src.h / src.w)); const n = LW * LH, big = Math.ceil(n * 1.6) + 16;
+  const ar = src.w / src.h; LW = cl(Math.round(Math.sqrt(P.q * P.q * 9 / 16 * ar)), 64, 640); LH = Math.max(16, Math.round(LW / ar)); const n = LW * LH, big = Math.ceil(n * 1.6) + 16;    // площадь сетки одна и та же для любого формата кадра
   sx2d = mk(LW, LH).getContext('2d', {willReadFrequently: true}); mx2d = mk(LW, LH).getContext('2d', {willReadFrequently: true});
   gray = new Float32Array(n); Es = new Float32Array(n); pm = new Float32Array(n); skin = new Uint8Array(n); Ep = new Float32Array(n);
   order = new Int16Array(big); orderY = new Int16Array(big); Et = new Float32Array(big); carve = makeCarver(big);
@@ -727,8 +749,13 @@ function refreshUI(){
   $('bCam').classList.toggle('on', src.kind === 'cam');
   layout();
 }
-function layout(){ const b = document.body.classList.contains('noui') ? '0px' : bar.offsetHeight + 'px'; cv.style.bottom = b; $('cv2').style.bottom = b; $('cv3').style.bottom = b; }
-addEventListener('resize', layout);
+function layout(){}                                                 // холст всегда на весь экран, панель лежит поверх него
+let idleT = 0;
+function wake(){ document.body.classList.remove('idle'); clearTimeout(idleT); idleT = setTimeout(() => document.body.classList.add('idle'), 6000); }
+['pointerdown', 'pointermove', 'touchstart', 'keydown'].forEach(ev => addEventListener(ev, wake, {passive: true}));
+const fsEl = document.documentElement, canFs = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
+if (!canFs) $('bFs').style.display = 'none';
+$('bFs').onclick = () => { const d = document; if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d); else (fsEl.requestFullscreen || fsEl.webkitRequestFullscreen).call(fsEl); };
 
 $('bCam').onclick = () => { userChose = false; if (!camOK){ toast('Запускаю камеру…'); startCamera(); } else if (!useCamera()) toast('Камера ещё не готова'); };
 $('bUp').onclick = () => fileIn.click();
@@ -741,6 +768,7 @@ addEventListener('paste', e => { const it = [...(e.clipboardData ? e.clipboardDa
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (k === 'h'){ document.body.classList.toggle('noui'); layout(); }
+  if (k === 'f' || k === 'а') $('bFs').click();
   if (P.mode === 1 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); STEP.toggle(); refreshUI(); }
   if (P.mode === 1 && (k === 'r' || k === 'к')) STEP.restart();
   if (P.mode === 0 && (k === ' ' || k === 'spacebar')){ e.preventDefault(); LIVE.toggle(); refreshUI(); }
@@ -758,7 +786,7 @@ addEventListener('keydown', e => {
 /* ---------- запуск ---------- */
 (function start(){
   if (!initGL()){ document.body.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:30px;text-align:center">Браузер не поддерживает WebGL — эффект не запустится.</div>'); return; }
-  modeChanged();                                                     // сразу пошаговый режим; никакой заставки — включаем камеру
+  wake(); modeChanged();                                             // сразу режим реального времени; никакой заставки — включаем камеру
   requestAnimationFrame(frame);
   loadSeg();
   startCamera();
