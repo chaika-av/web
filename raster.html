@@ -38,7 +38,7 @@ const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; 
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 
 /* настройки растра */
-let fxStr = 1, dotPx = 6, dotInv = false, fxMode = 'raster';
+let fxStr = 1, dotPx = 6, dotContrast = 1.0, dotInv = false, fxMode = 'raster';
 let ghostMode = 'auto'; // авто: модель появляется, если детектор не видит людей 30 секунд
 
 const VERT = `attribute vec2 a; varying vec2 vUv;
@@ -52,9 +52,9 @@ precision mediump float;
 varying vec2 vUv;
 uniform sampler2D uVid, uField;
 uniform vec2 uCover, uRes;
-uniform float uTime, uStr, uCell, uInv, uDpr, uMode;
+uniform float uTime, uStr, uCell, uInv, uDpr, uMode, uContrast;
 vec2 toImg(vec2 uv){ return (uv - 0.5) * uCover + 0.5; }
-vec3 vid(vec2 p){ return texture2D(uVid, vec2(1.0 - p.x, p.y)).rgb; }
+vec3 vid(vec2 p){ vec3 c = texture2D(uVid, vec2(1.0 - p.x, p.y)).rgb; return clamp((c - 0.5) * uContrast + 0.5, 0.0, 1.0); }
 float fld(vec2 p){ return texture2D(uField, p).r; }
 // Три смещённые цветоделённые формы: плотная печатная сетка с лёгкой хроматической аберрацией.
 vec2 neonLayer(vec2 s, float angle, float channel, float cell, float str, float time, float seed, vec2 chromaShift){
@@ -172,7 +172,7 @@ const FX = (() => {
       gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
       gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
       const loc = gl.getAttribLocation(prog, 'a'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
-      for (const n of ['uVid','uField','uCover','uRes','uTime','uStr','uCell','uInv','uDpr','uMode']) U[n] = gl.getUniformLocation(prog, n);
+      for (const n of ['uVid','uField','uCover','uRes','uTime','uStr','uCell','uInv','uDpr','uMode','uContrast']) U[n] = gl.getUniformLocation(prog, n);
       const mkTex = unit => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
@@ -274,6 +274,7 @@ const FX = (() => {
     gl.uniform1f(U.uTime, t); gl.uniform1f(U.uStr, fxStr);
     gl.uniform1f(U.uCell, dotPx); gl.uniform1f(U.uInv, dotInv ? 1 : 0);
     gl.uniform1f(U.uMode, fxMode === 'halftone' ? 1 : 0);
+    gl.uniform1f(U.uContrast, dotContrast);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
   function reset(){ ready = false; }
@@ -337,6 +338,7 @@ const chipDefs = [
    act: () => { fxMode = fxMode === 'halftone' ? 'raster' : 'halftone'; }, on: () => fxMode === 'halftone'},
   {l: 'Сила', range: {min: 0.3, max: 2, step: 0.1, get: () => fxStr, set: v => fxStr = v}},
   {l: 'Размер', range: {min: 4, max: 28, step: 1, get: () => dotPx, set: v => dotPx = v}},
+  {l: 'Контраст', range: {min: 0.65, max: 1.6, step: 0.05, get: () => dotContrast, set: v => dotContrast = v}},
   {l: 'Светлый фон', act: () => { dotInv = !dotInv; }, on: () => dotInv},
   {l: () => 'Модель: ' + (ghostMode === 'auto' ? 'авто' : ghostMode === 'on' ? 'всегда' : 'выкл'),
    act: () => { ghostMode = ghostMode === 'auto' ? 'on' : ghostMode === 'on' ? 'off' : 'auto'; }}
@@ -347,9 +349,12 @@ function buildChips(){
   for (const c of chipDefs){
     let el;
     if (c.range){
-      el = document.createElement('label'); el.append(c.l + ' ');
+      el = document.createElement('label');
+      const caption = document.createElement('span'); caption.textContent = c.l;
+      const value = document.createElement('span'); value.textContent = Number(c.range.get()).toFixed(2).replace(/\.00$/, '');
       const r = document.createElement('input'); r.type = 'range'; Object.assign(r, {min: c.range.min, max: c.range.max, step: c.range.step, value: c.range.get()});
-      r.oninput = () => c.range.set(+r.value); el.append(r);
+      r.oninput = () => { const v = +r.value; c.range.set(v); value.textContent = c.l === 'Контраст' ? v.toFixed(2) : String(v); };
+      el.append(caption, value, r);
     } else { el = document.createElement('button'); el.onclick = () => { c.act(); refreshChips(); }; }
     chipsEl.append(el); chipEls.push(el);
   }
@@ -392,7 +397,7 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
   const sourceWidth = 882, sourceHeight = 720;
   const fps = 23.976023976, speed = 0.85;
   let startedAt = null, lastFrame = -1, canvasWidth = 0, canvasHeight = 0;
-  let lastRise = -1, lastPortrait = null, lastScreenW = 0, lastScreenH = 0;
+  let lastRise = -1, lastPortrait = null, lastScreenW = 0, lastScreenH = 0, lastApproachScale = 1;
 
   // Bound boxes вычисляются один раз: исходные SVG-пути используют только M/l/z.
   // Это позволяет масштабировать именно силуэт, а не пустые поля исходного кадра.
@@ -417,6 +422,15 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
     return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
   }
   const bounds = SILHOUETTE_FRAMES.map(getPathBounds);
+  // Единая рамка по всем позам: масштаб больше не «дышит» от кадра к кадру.
+  const fullBounds = bounds.reduce((a, b) => ({
+    minX: Math.min(a.minX, b.minX),
+    minY: Math.min(a.minY, b.minY),
+    maxX: Math.max(a.maxX, b.maxX),
+    maxY: Math.max(a.maxY, b.maxY)
+  }), { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity });
+  fullBounds.width = fullBounds.maxX - fullBounds.minX;
+  fullBounds.height = fullBounds.maxY - fullBounds.minY;
 
   window.GHOST = {
     ready: true,
@@ -437,8 +451,17 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
       const screenW = innerWidth, screenH = innerHeight;
       const portrait = screenH > screenW;
       const rise = portrait ? (1 - clamp(presence)) * 0.14 : 0;
+      const elapsed = Math.max(0, (now - startedAt) * 0.001);
+      // Лёгкое ощущение приближения: масштаб меняется только раз в 20 секунд,
+      // плавно за 1.2 с, максимум +3.6% за всё время.
+      const phase20 = elapsed % 20;
+      const approachBlend = clamp((phase20 - 18.8) / 1.2);
+      const smoothApproach = approachBlend * approachBlend * (3 - 2 * approachBlend);
+      const approachLevel = Math.min(3, Math.floor(elapsed / 20) + smoothApproach);
+      const approachScale = 1 + approachLevel * 0.012;
       if (frameIndex === lastFrame && Math.abs(rise - lastRise) < 0.002 &&
-          portrait === lastPortrait && screenW === lastScreenW && screenH === lastScreenH) return;
+          portrait === lastPortrait && screenW === lastScreenW && screenH === lastScreenH &&
+          Math.abs(approachScale - (lastApproachScale || 1)) < 0.0005) return;
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -453,13 +476,16 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
         const viewH = videoAspect > screenAspect ? h : w / screenAspect;
         const viewX = (w - viewW) * 0.5;
         const viewY = (h - viewH) * 0.5;
-        const b = bounds[frameIndex];
+        const b = fullBounds;
         const targetW = viewW * 0.94;
         const targetH = viewH * 0.88;
-        const scale = Math.min(targetW / b.width, targetH / b.height);
-        const drawW = b.width * scale, drawH = b.height * scale;
+        const baseScale = Math.min(targetW / b.width, targetH / b.height);
+        const scale = baseScale * approachScale;
+        const drawW = b.width * scale;
         const x = viewX + (viewW - drawW) * 0.5 - b.minX * scale;
-        const bottom = viewY + viewH - viewH * 0.018 + viewH * rise;
+        // Привязка к нижней границе видимой области с небольшим заходом за край:
+        // это убирает щель, не меняя базовый размер силуэта.
+        const bottom = viewY + viewH + Math.max(1, viewH * 0.004) + viewH * rise;
         const y = bottom - b.maxY * scale;
         ctx.save();
         ctx.translate(x, y);
@@ -477,7 +503,7 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
         ctx.restore();
       }
       lastFrame = frameIndex; lastRise = rise; lastPortrait = portrait;
-      lastScreenW = screenW; lastScreenH = screenH;
+      lastScreenW = screenW; lastScreenH = screenH; lastApproachScale = approachScale;
     }
   };
   console.info('Векторный силуэт готов:', paths.length, 'кадров');

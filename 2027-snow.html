@@ -129,11 +129,10 @@ let flwStr = 1, flwFlow = 1.2, flwDecay = 0.982;             // эффект 18:
 let cmK = 1.3, cmBg = 0, cmOut = 1, cmBright = 1, cmSmooth = 4, cmEars = true, cmEarK = 1.2, cmHairStyle = 1, cmHairCol = 0, cm3Don = true, cm3D = 1.6, comicTurn = false, comicTick = 0;   // эффект 17: комикс
 let sdN = 10, sdAuto = true, sdBW = true, sdSeams = true, sdSkel = false;   // эффект 16: полоски
 let smLife = 25, smForever = false, smSkel = false, smLine = true;   // эффект 15: размазка линий
-const DIG_TEXT = '2027';
 const DIG_FONTS_READY = Promise.all([
   document.fonts.load('500 250px "TT Drugs"'),
   document.fonts.load('700 250px "TT Drugs"')
-]);                                                    // что рисуем вместо точек — цифры идут подряд
+]);                                                    // загружаем только два используемых начертания TT Drugs
 let digPx = 20, digColor = false, digInv = false, digSnow = false;   // эффект 19: цифры и режим снегопада
 let waterVar = 0, waterScale = 1.6;                         // эффект 6: вода (0 бассейн, 1 под водой, 2 банка)
 
@@ -422,7 +421,7 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 vUv;
-uniform sampler2D uVid, uField, uSmall, uSlit, uAtlas, uGly;     // uGly — атлас цифр «2027» (4 ячейки по горизонтали)
+uniform sampler2D uVid, uField, uSmall, uSlit, uAtlas, uGly;     // uGly — цифры 0/2/7 в Medium и Bold (6 ячеек)
 uniform vec4 uAI;      // атлас последних кадров: x — слот новейшего, y — сколько накоплено, z — глубина «времени» слева (кадров)
 uniform vec2 uAH;      // полтексела внутри плитки атласа
 uniform vec4 uSI;      // слит-скан: x — слот новейшего столбца, y — число слотов, z — глубина (кадров), w — сколько накоплено
@@ -725,31 +724,68 @@ vec3 digits(vec2 uv){
   float chH = uA * uDpr;                              // высота ячейки в пикселях
   float chW = chH * 0.5;
   if (uSnow > 0.5){
-    // Снег: цифры 0/2/7 падают сверху отдельными вертикальными потоками.
-    // Скорость, размер и выбор начертания меняются от ячейки к ячейке.
-    float colId = floor(s.x / chW);
-    float speed = 0.22 + hash(vec2(colId, 17.3)) * 0.48;
-    float drift = hash(vec2(colId, 41.7)) * 8.0;
-    vec2 gq = vec2(s.x / chW, s.y / chH + uTime * speed + drift);
+    // «Снег» — цифровой растр в той же сетке и по той же яркостной маске, что основной «2027».
+    // Само видео не выводится: кадр читается только для размера/жирности и построения силуэта.
+    vec3 bg = uC > 0.5 ? vec3(0.96, 0.95, 0.92) : vec3(0.02, 0.02, 0.04);
+
+    vec2 gq = s / vec2(chW, chH);
     vec2 id = floor(gq);
-    vec2 f = gq - id;
-    float pick = floor(hash(id + vec2(13.7, 29.1)) * 4.0);
-    float sizeK = mix(0.38, 1.0, pow(hash(id + vec2(71.2, 8.4)), 1.35));
-    vec2 p = (f - 0.5) / sizeK + 0.5;
-    float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0);
+    vec2 f = fract(gq);
+    vec2 cen = (id + 0.5) * vec2(chW, chH);
+    vec2 pi = toImg(cen / uRes);
+    vec3 col = vid(pi);
+    float lum = dot(col, vec3(0.299, 0.587, 0.114));
+    float motion = fld(pi).r;
+
+    // Та же формула яркости, размера и реакции на движение, что и в основном режиме «2027».
+    float L = clamp((lum - 0.05) * 1.35, 0.0, 1.0);
+    if (uC > 0.5) L = 1.0 - L;
+    float sc = clamp(sqrt(L) * (1.0 + motion * 0.9 * uStr), 0.0, 1.0);
+    float sizeRate = 0.85 + hash(id + vec2(7.1, 21.3)) * 1.6;
+    float sizeFlicker = 0.94 + 0.06 * sin(uTime * sizeRate + hash(id + vec2(31.7, 4.2)) * 6.2831853);
+    sc = clamp(sc * sizeFlicker, 0.0, 1.0);
+    if (sc < 0.12) return bg;
+
+    // Цифры остаются в пределах ячеек общей матрицы. Содержимое строк смещается вниз
+    // с разной скоростью по колонкам — как цифровое табло, без символов между ячейками.
+    float colId = id.x;
+    float speed = 0.55 + hash(vec2(colId, 55.8)) * 0.9;
+    float phase = hash(vec2(colId, 14.2)) * 8.0;
+    float fallStep = floor(uTime * speed + phase);
+    float sourceRow = id.y - fallStep;
+    float colPhase = floor(hash(vec2(colId, 91.7)) * 3.0);
+    float digitStep = mod(sourceRow + colPhase, 3.0);
+    float digit = digitStep < 0.5 ? 0.0 : (digitStep < 1.5 ? 1.0 : 2.0); // 0, 2, 7
+
+    // Medium/Bold переключаются нерегулярно: заметное, но не хаотичное мерцание жирности.
+    float flickerRate = 1.1 + hash(vec2(colId, sourceRow + 23.6)) * 1.7;
+    float flickerTick = floor(uTime * flickerRate + hash(id + vec2(4.3, 18.1)) * 5.0);
+    float flicker = hash(vec2(colId * 7.31 + sourceRow * 2.17, flickerTick));
+    float boldLevel = clamp(0.22 + L * 0.46 + motion * 0.20, 0.18, 0.88);
+    float bold = step(1.0 - boldLevel, flicker);
+    float glyph = digit + bold * 3.0;
+
+    // Масштаб символа берётся из яркости исходного изображения, как у базовых цифр.
+    vec2 p = (f - 0.5) / max(sc, 0.05) + 0.5;
+    float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0) * step(0.12, sc);
     vec2 q = clamp(p, 0.01, 0.99);
-    float a = texture2D(uGly, vec2((pick + q.x) * 0.25, q.y), -0.4).a;
-    float dm = smoothstep(0.28, 0.68, a) * inside;
-    vec3 base = vid(toImg(uv));
-    float opacity = mix(0.58, 0.96, hash(id + vec2(5.2, 91.4)));
-    return mix(base, vec3(0.97, 0.98, 1.0), dm * opacity);
+    float a = texture2D(uGly, vec2((glyph + q.x) / 8.0, q.y), -0.4).a;
+    float dm = smoothstep(0.3, 0.7, a) * inside;
+
+    if (uC > 0.5){
+      vec3 ink = uB > 0.5 ? col * 0.75 : vec3(0.05);
+      return mix(bg, ink, dm);
+    }
+    vec3 ink = uB > 0.5 ? min(col * 1.3, 1.0) : vec3(1.0);
+    return mix(bg, ink, dm);
   }
 
   vec2 gq = vec2(s.x / chW, s.y / chH);
   vec2 id = floor(gq);
   vec2 f = gq - id;
   float ncols = ceil(uRes.x / chW);
-  float n = mod(id.y * ncols + id.x, 4.0);
+  float seq = mod(id.y * ncols + id.x, 4.0);
+  float n = seq < 0.5 ? 1.0 : (seq < 1.5 ? 3.0 : (seq < 2.5 ? 1.0 : 5.0));
   vec2 cen = (id + 0.5) * vec2(chW, chH);
   vec2 pi = toImg(cen / uRes);
   vec3 col = vid(pi);
@@ -761,7 +797,7 @@ vec3 digits(vec2 uv){
   vec2 p = (f - 0.5) / max(sc, 0.05) + 0.5;
   float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0) * step(0.12, sc);
   vec2 q = clamp(p, 0.01, 0.99);
-  float a = texture2D(uGly, vec2((n + q.x) * 0.25, q.y), -0.4).a;
+  float a = texture2D(uGly, vec2((n + q.x) / 8.0, q.y), -0.4).a;
   float dm = smoothstep(0.3, 0.7, a) * inside;
   if (uC > 0.5){
     vec3 ink = uB > 0.5 ? col * 0.75 : vec3(0.05);
@@ -830,10 +866,12 @@ const FX = (() => {
       fgl.texImage2D(fgl.TEXTURE_2D, 0, fgl.RGBA, SLIT_N, slitH, 0, fgl.RGBA, fgl.UNSIGNED_BYTE, null);
       slitC = mk(1, slitH); slitX = slitC.getContext('2d');
       atlasTex = mkTex(4); fgl.uniform1i(U.uAtlas, 4);
-      glyTex = mkTex(5); fgl.uniform1i(U.uGly, 5);                      // атлас цифр: 4 ячейки 128×256, цифры из DIG_TEXT рисуем один раз
-      { const gc = mk(512, 256), g = gc.getContext('2d'); g.clearRect(0, 0, 512, 256); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-        for (let i = 0; i < 4; i++){
-          const ch = DIG_TEXT[i], weight = (i % 2 === 0) ? 500 : 700; // 2 и 2 — Medium, 0 и 7 — Bold
+      glyTex = mkTex(5); fgl.uniform1i(U.uGly, 5);                      // атлас цифр 0/2/7 в начертаниях Medium и Bold
+      { const gc = mk(1024, 256), g = gc.getContext('2d'); g.clearRect(0, 0, 1024, 256); g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+        // Все используемые цифры доступны в обоих реальных начертаниях: 0M, 2M, 7M, 0B, 2B, 7B.
+        const glyphs = [['0', 500], ['2', 500], ['7', 500], ['0', 700], ['2', 700], ['7', 700]];
+        for (let i = 0; i < glyphs.length; i++){
+          const [ch, weight] = glyphs[i];
           g.font = `${weight} 250px "TT Drugs"`;
           const wd = g.measureText(ch).width;
           g.save(); g.translate(i * 128 + 64, 218);
