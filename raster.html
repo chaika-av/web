@@ -20,7 +20,7 @@
   #chips::-webkit-scrollbar{display:none}
   #chips button,#chips label{flex:none;font:600 14px system-ui,sans-serif;display:flex;align-items:center;gap:6px;padding:9px 15px;min-height:20px;border:0;border-radius:20px;color:#fff;background:rgba(255,255,255,.16);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);cursor:pointer}
   #chips button.on{background:#fff;color:#111}
-  #chips input[type=range]{width:96px;touch-action:pan-x;cursor:ew-resize}
+  #chips input[type=range]{width:96px}
   button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 </style>
 </head>
@@ -179,13 +179,14 @@ const FX = (() => {
       vidTex = mkTex(0); fieldTex = mkTex(1);
       gl.uniform1i(U.uVid, 0); gl.uniform1i(U.uField, 1);
     }
-    const fieldMax = isTouch ? 96 : 128;
+    const fieldMax = 128; // исходная детализация карты движения на всех устройствах
     const k = fieldMax / Math.max(vw, vh);
     FW = Math.max(16, Math.round(vw * k)); FH = Math.max(16, Math.round(vh * k));
     const n = FW * FH;
     fctx = mk(FW, FH).getContext('2d', {willReadFrequently: true});
     // WebGL1 LUMINANCE texture stores only the motion value, not unused RGBA channels.
-    fieldData = new Uint8Array(n);
+    fieldData = new Uint8Array(n * 4);
+    for (let i = 0; i < n; i++) fieldData[i*4 + 3] = 255;
     prevG = new Float32Array(n); acc = new Float32Array(n); bl = new Float32Array(n); tmp = new Float32Array(n);
     const maxSide = isTouch ? 640 : 1280;
     const scale = Math.min(1, maxSide / Math.max(vw, vh));
@@ -196,7 +197,7 @@ const FX = (() => {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vidTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, comp);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, FW, FH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, fieldData);
     fieldTexReady = true;
     presence = 0; quiet = 0; lastFieldAt = 0;
     hasPrev = false; ready = true;
@@ -223,21 +224,15 @@ const FX = (() => {
   }
   function updateField(dt){
     fctx.setTransform(-1, 0, 0, 1, FW, 0); fctx.drawImage(comp, 0, 0, FW, FH); fctx.setTransform(1, 0, 0, 1, 0, 0);
-    const d = fctx.getImageData(0, 0, FW, FH).data, n = FW * FH;
-    // Motion persistence: the Strength control also adjusts trail duration.
-    // A longer time constant keeps the afterimage visible between 30 Hz mobile updates.
-    const trailRate = 2.2 / Math.max(0.35, fxStr);
-    const dec = Math.exp(-dt * trailRate);
-    const motionThreshold = isTouch ? 4 : 6;
-    const motionRange = isTouch ? 24 : 30;
+    const d = fctx.getImageData(0, 0, FW, FH).data, n = FW * FH, dec = Math.exp(-dt * 3.5);
     for (let i = 0; i < n; i++){
       const g = d[i*4]*0.3 + d[i*4+1]*0.59 + d[i*4+2]*0.11;
-      const m = hasPrev ? clamp((Math.abs(g - prevG[i]) - motionThreshold) / motionRange) : 0;
+      const m = hasPrev ? clamp((Math.abs(g - prevG[i]) - 6) / 30) : 0;
       prevG[i] = g; acc[i] = Math.max(m, acc[i] * dec);
     }
     hasPrev = true;
     boxBlur(acc, bl, FW, FH, 1); boxBlur(bl, bl, FW, FH, 1);
-    for (let i = 0; i < n; i++) fieldData[i] = Math.round(clamp(bl[i] * (isTouch ? 2.25 : 1.8)) * 255);
+    for (let i = 0; i < n; i++) fieldData[i*4] = Math.round(clamp(bl[i] * 1.8) * 255);
   }
   function frame(t, dt, nowMs){
     if (!video.videoWidth) return;
@@ -251,20 +246,17 @@ const FX = (() => {
     rawMotion(dt);
     buildComp(dt); // silhouette and camera texture are refreshed at the display frame rate
 
-    // Motion estimation now updates at 30 Hz on touch devices, matching the mobile render cadence.
-    const fieldInterval = 1000 / 30;
-    if (!lastFieldAt || nowMs - lastFieldAt >= fieldInterval){
-      const fieldDt = lastFieldAt ? Math.min(0.2, (nowMs - lastFieldAt) / 1000) : dt;
-      updateField(fieldDt);
-      lastFieldAt = nowMs;
-      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
-      if (!fieldTexReady){
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, FW, FH, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
-        fieldTexReady = true;
-      } else {
-        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FW, FH, gl.LUMINANCE, gl.UNSIGNED_BYTE, fieldData);
-      }
+    // Обновляем карту движения на каждом кадре рендера. Исходный эффект «Растр»
+    // анализировал каждый кадр; пропуск кадров на телефонах терял короткие движения.
+    updateField(dt);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, fieldTex);
+    if (!fieldTexReady){
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, FW, FH, 0, gl.RGBA, gl.UNSIGNED_BYTE, fieldData);
+      fieldTexReady = true;
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, FW, FH, gl.RGBA, gl.UNSIGNED_BYTE, fieldData);
     }
+    lastFieldAt = nowMs;
 
     // Allocate the camera texture once; subsequent frames update its storage in place.
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, vidTex);
