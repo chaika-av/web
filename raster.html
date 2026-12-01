@@ -225,7 +225,7 @@ const FX = (() => {
     fctx.setTransform(-1, 0, 0, 1, FW, 0); fctx.drawImage(comp, 0, 0, FW, FH); fctx.setTransform(1, 0, 0, 1, 0, 0);
     const d = fctx.getImageData(0, 0, FW, FH).data, n = FW * FH;
     // Motion persistence: the Strength control also adjusts trail duration.
-    // A longer time constant keeps the afterimage visible on mobile at 15 Hz.
+    // A longer time constant keeps the afterimage visible between 30 Hz mobile updates.
     const trailRate = 2.2 / Math.max(0.35, fxStr);
     const dec = Math.exp(-dt * trailRate);
     const motionThreshold = isTouch ? 4 : 6;
@@ -251,8 +251,8 @@ const FX = (() => {
     rawMotion(dt);
     buildComp(dt); // silhouette and camera texture are refreshed at the display frame rate
 
-    // Motion estimation is independent from rendering and only runs at 15 Hz on touch devices.
-    const fieldInterval = isTouch ? 1000 / 15 : 1000 / 30;
+    // Motion estimation now updates at 30 Hz on touch devices, matching the mobile render cadence.
+    const fieldInterval = 1000 / 30;
     if (!lastFieldAt || nowMs - lastFieldAt >= fieldInterval){
       const fieldDt = lastFieldAt ? Math.min(0.2, (nowMs - lastFieldAt) / 1000) : dt;
       updateField(fieldDt);
