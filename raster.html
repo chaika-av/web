@@ -78,9 +78,13 @@ vec2 neonLayer(vec2 s, float angle, float channel, float cell, float str, float 
     float shadowBlue = (1.0 - smoothstep(0.025, 0.30, lum)) * smoothstep(0.008, 0.11, col.b);
     tone = max(tone, shadowBlue * 0.28);
   }
-  if (uInv > 0.5) tone = 1.0 - tone;
+  if (uInv > 0.5) {
+    // Negative/ink-on-paper mode: expand the tonal range so the print remains
+    // legible instead of fading into the pale background.
+    tone = pow(clamp((1.0 - tone) * 1.12, 0.0, 1.0), 0.86);
+  }
   float motion = fld(pi);
-  float radius = 0.625 * cell * sqrt(tone);
+  float radius = (uInv > 0.5 ? 0.68 : 0.625) * cell * sqrt(tone);
   radius *= 1.0 + motion * 0.88 * str;
   radius += motion * 0.14 * cell * str * (0.5 + 0.5 * sin(time * 8.0 + length(id) * 0.52 + seed));
   float dist = length(gq - id) * cell;
@@ -100,7 +104,10 @@ void main(){
     vec3 col = vid(pi);
     float lum = dot(col, vec3(0.299, 0.587, 0.114));
     float m = fld(pi);
-    float L = clamp((lum - 0.05) * 1.35, 0.0, 1.0);
+    // A firmer tone curve preserves separation in bright rooms, where camera
+    // auto-exposure otherwise pushes most of the raster toward full white.
+    float L = smoothstep(0.14, 0.88, lum);
+    L = pow(clamp(L, 0.0, 1.0), 0.90);
     if (uInv > 0.5) L = 1.0 - L;
     float radius = 0.52 * cell * sqrt(L) * (1.0 + m * 1.1 * uStr);
     radius += m * 0.25 * cell * uStr * (0.5 + 0.5 * sin(uTime * 10.0 + length(id) * 0.6));
@@ -116,15 +123,21 @@ void main(){
   vec2 r = neonLayer(s, 0.261799, 0.0, cell, uStr, uTime, 0.0, vec2(1.15, -0.25)); // 15° red-magenta
   vec2 g = neonLayer(s, 1.308997, 1.0, cell, uStr, uTime, 1.7, vec2(-0.65, 0.75)); // 75° yellow-lime
   vec2 b = neonLayer(s, 0.0, 2.0, cell, uStr, uTime, 3.1, vec2(-0.45, -0.85));    // blue-cyan
-  vec3 bg = uInv > 0.5 ? vec3(0.93,0.95,0.96) : vec3(0.003,0.006,0.014);
-  vec3 redInk    = uInv > 0.5 ? vec3(0.48,0.035,0.13) : vec3(1.00,0.018,0.20);
-  vec3 yellowInk = uInv > 0.5 ? vec3(0.42,0.45,0.025) : vec3(0.92,1.00,0.005);
-  vec3 blueInk   = uInv > 0.5 ? vec3(0.015,0.27,0.48) : vec3(0.012,0.28,1.00);
+  vec3 bg = uInv > 0.5 ? vec3(0.985,0.982,0.955) : vec3(0.003,0.006,0.014);
+  vec3 redInk    = uInv > 0.5 ? vec3(0.62,0.012,0.12) : vec3(1.00,0.018,0.20);
+  vec3 yellowInk = uInv > 0.5 ? vec3(0.36,0.46,0.005) : vec3(0.92,1.00,0.005);
+  vec3 blueInk   = uInv > 0.5 ? vec3(0.004,0.19,0.58) : vec3(0.012,0.28,1.00);
   vec3 glow = redInk*r.y*0.23 + yellowInk*g.y*0.20 + blueInk*b.y*0.24;
   vec3 ink  = redInk*r.x + yellowInk*g.x + blueInk*b.x;
-  // Soft phosphor bloom around the printed dots, without washing out their hard edges.
-  vec3 bloom = glow * (uInv > 0.5 ? 0.28 : 0.62);
-  gl_FragColor = vec4(clamp(bg + bloom + ink, 0.0, 1.0), 1.0);
+  // Dark mode adds phosphor light; paper mode subtracts saturated inks from
+  // the paper color (the previous additive blend made the dots nearly vanish).
+  if (uInv > 0.5) {
+    vec3 print = ink * 0.92 + glow * 0.20;
+    gl_FragColor = vec4(clamp(bg - print, 0.0, 1.0), 1.0);
+  } else {
+    vec3 bloom = glow * 0.62;
+    gl_FragColor = vec4(clamp(bg + bloom + ink, 0.0, 1.0), 1.0);
+  }
 }`;
 
 const FX = (() => {
@@ -204,7 +217,7 @@ const FX = (() => {
   function buildComp(dt){
     cctx.setTransform(1, 0, 0, 1, 0, 0); cctx.drawImage(video, 0, 0, comp.width, comp.height);
     if (window.GHOST && window.GHOST.ready && presence > 0.003){
-      window.GHOST.update(dt, comp.width, comp.height);
+      window.GHOST.update(dt, comp.width, comp.height, presence);
       cctx.globalAlpha = presence; cctx.drawImage(window.GHOST.canvas, 0, 0, comp.width, comp.height); cctx.globalAlpha = 1;
     }
   }
@@ -379,15 +392,40 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
   const sourceWidth = 882, sourceHeight = 720;
   const fps = 23.976023976, speed = 0.85;
   let startedAt = null, lastFrame = -1, canvasWidth = 0, canvasHeight = 0;
+  let lastRise = -1, lastPortrait = null, lastScreenW = 0, lastScreenH = 0;
+
+  // Bound boxes вычисляются один раз: исходные SVG-пути используют только M/l/z.
+  // Это позволяет масштабировать именно силуэт, а не пустые поля исходного кадра.
+  function getPathBounds(d) {
+    const tokens = d.match(/[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)/g) || [];
+    let i = 0, x = 0, y = 0, command = '';
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    const add = () => { minX = Math.min(minX, x); minY = Math.min(minY, y); maxX = Math.max(maxX, x); maxY = Math.max(maxY, y); };
+    while (i < tokens.length) {
+      if (/^[A-Za-z]$/.test(tokens[i])) {
+        command = tokens[i++];
+        if (command === 'z' || command === 'Z') continue;
+        if (i + 1 >= tokens.length) break;
+        const nx = Number(tokens[i++]), ny = Number(tokens[i++]);
+        if (command === 'M') { x = nx; y = ny; command = 'l'; }
+        else { x += nx; y += ny; }
+        add();
+      } else if (command === 'l' && i + 1 < tokens.length) {
+        x += Number(tokens[i++]); y += Number(tokens[i++]); add();
+      } else break;
+    }
+    return { minX, minY, maxX, maxY, width: maxX - minX, height: maxY - minY };
+  }
+  const bounds = SILHOUETTE_FRAMES.map(getPathBounds);
 
   window.GHOST = {
     ready: true,
     canvas,
-    update(dt, w, h) {
+    update(dt, w, h, presence = 1) {
       if (w !== canvasWidth || h !== canvasHeight) {
         canvasWidth = w; canvasHeight = h;
         canvas.width = w; canvas.height = h;
-        lastFrame = -1;
+        lastFrame = -1; lastRise = -1;
       }
       const now = performance.now();
       if (startedAt === null) startedAt = now;
@@ -395,18 +433,51 @@ const SILHOUETTE_FRAMES = ["M368 34l23 8 10 9 3 12 12 21 3 12 0 26 4 12 3 25 -1 
       const progress = (((now - startedAt) * 0.001 * fps * speed) % cycleFrames) / cycleFrames;
       // Косинусное замедление у крайних поз сглаживает смену направления.
       const frameIndex = Math.round((1 - Math.cos(progress * Math.PI * 2)) * 0.5 * (paths.length - 1));
-      if (frameIndex === lastFrame) return;
+
+      const screenW = innerWidth, screenH = innerHeight;
+      const portrait = screenH > screenW;
+      const rise = portrait ? (1 - clamp(presence)) * 0.14 : 0;
+      if (frameIndex === lastFrame && Math.abs(rise - lastRise) < 0.002 &&
+          portrait === lastPortrait && screenW === lastScreenW && screenH === lastScreenH) return;
+
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      const scale = Math.min(w / sourceWidth, h / sourceHeight);
-      const drawW = sourceWidth * scale, drawH = sourceHeight * scale;
-      ctx.save();
-      ctx.translate((w - drawW) * 0.5, (h - drawH) * 0.5);
-      ctx.scale(scale, scale);
       ctx.fillStyle = '#05070c';
-      ctx.fill(paths[frameIndex]);
-      ctx.restore();
-      lastFrame = frameIndex;
+
+      if (portrait) {
+        // Повторяем cover-кадрирование основного WebGL-шейдера и размещаем
+        // вырезанную фигуру внутри реально видимой портретной области.
+        const screenAspect = screenW / screenH;
+        const videoAspect = w / h;
+        const viewW = videoAspect > screenAspect ? h * screenAspect : w;
+        const viewH = videoAspect > screenAspect ? h : w / screenAspect;
+        const viewX = (w - viewW) * 0.5;
+        const viewY = (h - viewH) * 0.5;
+        const b = bounds[frameIndex];
+        const targetW = viewW * 0.94;
+        const targetH = viewH * 0.88;
+        const scale = Math.min(targetW / b.width, targetH / b.height);
+        const drawW = b.width * scale, drawH = b.height * scale;
+        const x = viewX + (viewW - drawW) * 0.5 - b.minX * scale;
+        const bottom = viewY + viewH - viewH * 0.018 + viewH * rise;
+        const y = bottom - b.maxY * scale;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.scale(scale, scale);
+        ctx.fill(paths[frameIndex]);
+        ctx.restore();
+      } else {
+        // На горизонтальном экране оставляем исходное размещение без изменений.
+        const scale = Math.min(w / sourceWidth, h / sourceHeight);
+        const drawW = sourceWidth * scale, drawH = sourceHeight * scale;
+        ctx.save();
+        ctx.translate((w - drawW) * 0.5, (h - drawH) * 0.5);
+        ctx.scale(scale, scale);
+        ctx.fill(paths[frameIndex]);
+        ctx.restore();
+      }
+      lastFrame = frameIndex; lastRise = rise; lastPortrait = portrait;
+      lastScreenW = screenW; lastScreenH = screenH;
     }
   };
   console.info('Векторный силуэт готов:', paths.length, 'кадров');
