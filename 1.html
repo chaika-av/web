@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#07070b">
+<title>2027 — цифровая камера</title>
+<style>
+:root{color-scheme:dark;--panel:rgba(12,13,20,.78);--line:rgba(255,255,255,.16)}
+*{box-sizing:border-box}
+html,body{margin:0;width:100%;height:100%;height:100dvh;overflow:hidden;background:#07070b;color:#fff;font-family:system-ui,-apple-system,Segoe UI,sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#screen{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:0}
+#overlay{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:1;pointer-events:none}
+#video{position:fixed;width:2px;height:2px;left:-10px;top:-10px;opacity:0;pointer-events:none}
+#status{position:fixed;left:12px;top:10px;z-index:3;font:12px/1.4 ui-monospace,monospace;color:#fff;opacity:.72;max-width:calc(100% - 24px);text-shadow:0 1px 5px #000}
+#retry{display:none;margin-top:8px;padding:7px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:#fff;font:inherit;pointer-events:auto}
+#panel{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(620px,calc(100% - 20px));padding:12px 14px 14px;border:1px solid var(--line);border-radius:18px;background:var(--panel);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);z-index:2;display:grid;gap:11px;transition:opacity .25s}
+#panel.hidden{opacity:0;pointer-events:none}
+#top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+#title{font-size:13px;font-weight:750;letter-spacing:.08em}
+#actions{display:flex;gap:7px}
+button{border:0;border-radius:11px;padding:9px 13px;background:rgba(255,255,255,.13);color:#fff;font:600 13px system-ui;cursor:pointer}
+button.active{background:#fff;color:#111}
+button:focus-visible,input:focus-visible{outline:2px solid #fff;outline-offset:3px}
+#sliders{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px}
+.control{display:grid;gap:5px;min-width:0}
+.control label{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:rgba(255,255,255,.72)}
+.control output{font-variant-numeric:tabular-nums;color:#fff}
+input[type=range]{width:100%;accent-color:#fff;margin:0}
+#toggles{display:flex;gap:7px;flex-wrap:wrap}
+#toggles button{flex:1;min-width:90px}
+#hint{font-size:10px;color:rgba(255,255,255,.42);text-align:center}
+@media(max-width:480px){#panel{gap:9px;padding:10px 11px 12px}#sliders{gap:8px 12px}.control label{font-size:10px}button{padding:9px 10px}}
+format('truetype');font-style:normal;font-weight:500;font-display:block}
+format('truetype');font-style:normal;font-weight:700;font-display:block}
+</style>
+</head>
+<body>
+<video id="video" playsinline webkit-playsinline muted></video>
+<canvas id="screen"></canvas>
+<canvas id="overlay" aria-hidden="true"></canvas>
+<div id="status">Запрашиваем доступ к камере…<button id="retry">Повторить</button></div>
+<section id="panel">
+  <div id="top"><div id="title">2027 / LIVE</div><div id="actions"><button id="hide">Скрыть</button></div></div>
+  <div id="sliders">
+    <div class="control"><label for="size">Размер ячейки <output id="sizeOut">20</output></label><input id="size" type="range" min="8" max="60" step="1" value="20"></div>
+    <div class="control"><label for="strength">Реакция на движение <output id="strengthOut">1.0</output></label><input id="strength" type="range" min="0.3" max="2" step="0.1" value="1"></div>
+  </div>
+  <div id="toggles">
+    <button id="color">Цветные: выкл.</button>
+    <button id="invert">Светлый фон: выкл.</button>
+    <button id="snow">Снежинки *: выкл.</button>
+    <button id="snow2027">2027 ↓: выкл.</button>
+    <button id="overlayMode">Поверх: выкл.</button>
+  </div>
+  <div id="hint">Коснись экрана, чтобы вернуть панель</div>
+</section>
+<script>
+'use strict';
+const video=document.getElementById('video'),canvas=document.getElementById('screen'),statusEl=document.getElementById('status');
+const gl=canvas.getContext('webgl',{alpha:false,antialias:false,powerPreference:'high-performance'});
+const $=id=>document.getElementById(id);
+const overlay=$('overlay'),overlayCtx=overlay.getContext('2d');
+let cell=20,strength=1,color=false,invert=false,snowMode=0,stream=null,raf=0,lastTime=0,lastVideoTime=-1,lastMotionTime=0,hasPrev=false,viewW=0,viewH=0,viewVideoW=0,viewVideoH=0;
+let overlayEnabled=false,overlayParticles=[],overlaySpawnClock=0,lastOverlayTime=0,overlayW=0,overlayH=0,overlayDpr=1;
+let fw=96,fh=54,fieldCanvas=document.createElement('canvas'),fieldCtx=fieldCanvas.getContext('2d',{willReadFrequently:true});
+let prev=new Float32Array(fw*fh),motion=new Float32Array(fw*fh),blurTmp=new Float32Array(fw*fh),fieldPixels=new Uint8Array(fw*fh*4);
+fieldCanvas.width=fw;fieldCanvas.height=fh;
+for(let i=0;i<fw*fh;i++)fieldPixels[i*4+3]=255;
+const clamp=(v,a=0,b=1)=>Math.max(a,Math.min(b,v));
+const VERT=`attribute vec2 a; varying vec2 vUv; void main(){vUv=vec2(a.x*.5+.5,.5-a.y*.5);gl_Position=vec4(a,0.,1.);}`;
+const FRAG=`
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 vUv;
+uniform sampler2D uVid,uField,uGly;
+uniform vec2 uCover,uRes;
+uniform float uA,uB,uC,uDpr,uSnow,uTime,uStr;
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+vec2 toImg(vec2 uv){return (uv-.5)*uCover+.5;}
+vec3 vid(vec2 p){return texture2D(uVid,vec2(1.-p.x,p.y)).rgb;}
+vec2 fld(vec2 p){return texture2D(uField,p).rg;}
+vec3 digits(vec2 uv){
+  vec2 s = uv * uRes;
+  float chH = uA * uDpr;
+  float chW = chH * 0.5;
+  vec2 gq = vec2(s.x / chW, s.y / chH);
+  vec2 id = floor(gq);
+  vec2 f = gq - id;
+  float ncols = ceil(uRes.x / chW);
+  float seq = mod(id.y * ncols + id.x, 4.0);
+  float n = seq < 0.5 ? 1.0 : (seq < 1.5 ? 3.0 : (seq < 2.5 ? 1.0 : 5.0));
+  float glyph = n;
+
+  if (uSnow > 0.5){
+    float colId = id.x;
+    float lane = 1.0 - step(0.075, hash(vec2(colId, 17.3)));
+    float spacing = 14.0 + floor(hash(vec2(colId, 71.2)) * 8.0);
+    float speed = 0.9 + hash(vec2(colId, 55.8)) * 1.0;
+    float phase = hash(vec2(colId, 41.7)) * spacing;
+    float fallPos = uTime * speed + phase;
+    float fallRow = floor(fallPos);
+    float rowSlot = mod(id.y - fallRow + spacing * 4.0, spacing);
+    float numberMode = step(1.5, uSnow);
+    float inStream = 1.0 - step(3.5, rowSlot);
+    float isSnow = lane * mix(1.0 - step(0.5, rowSlot), inStream, numberMode);
+    float flakeId = floor((id.y - fallPos) / spacing);
+    float bold = step(0.5, hash(vec2(colId * 3.17 + flakeId, 91.4)));
+    float starGlyph = 6.0 + bold;
+    float numberGlyph = rowSlot < 0.5 ? 1.0 : (rowSlot < 1.5 ? 3.0 : (rowSlot < 2.5 ? 1.0 : 5.0));
+    float fallingGlyph = mix(starGlyph, numberGlyph, numberMode);
+    glyph = mix(n, fallingGlyph, isSnow);
+  }
+
+  vec2 cen = (id + 0.5) * vec2(chW, chH);
+  vec2 pi = toImg(cen / uRes);
+  vec3 col = vid(pi);
+  float lum = dot(col, vec3(0.299, 0.587, 0.114));
+  float m = fld(pi).r;
+  float L = clamp((lum - 0.05) * 1.35, 0.0, 1.0);
+  if (uC > 0.5) L = 1.0 - L;
+  float sc = clamp(sqrt(L) * (1.0 + m * 0.9 * uStr), 0.0, 1.0);
+  vec2 p = (f - 0.5) / max(sc, 0.05) + 0.5;
+  float inside = step(0.0, p.x) * step(p.x, 1.0) * step(0.0, p.y) * step(p.y, 1.0) * step(0.12, sc);
+  vec2 q = clamp(p, 0.01, 0.99);
+  float a = texture2D(uGly, vec2((glyph + q.x) / 8.0, q.y), -0.4).a;
+  float dm = smoothstep(0.3, 0.7, a) * inside;
+  if (uC > 0.5){
+    vec3 ink = uB > 0.5 ? col * 0.75 : vec3(0.05);
+    return mix(vec3(0.96, 0.95, 0.92), ink, dm);
+  }
+  vec3 ink = uB > 0.5 ? min(col * 1.3, 1.0) : vec3(1.0);
+  return mix(vec3(0.02, 0.02, 0.04), ink, dm);
+}
+void main(){gl_FragColor=vec4(digits(vUv),1.);}
+`;
+let program,loc={},vidTex,fieldTex,glyphTex,glReady=false;
+
+function texture(unit){
+  const t=gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0+unit);
+  gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return t;
+}
+
+function makeAtlas(){
+  const c=document.createElement('canvas');
+  c.width=1024;c.height=256;
+  const x=c.getContext('2d');
+  x.clearRect(0,0,1024,256);
+  x.fillStyle='#fff';x.textAlign='center';x.textBaseline='alphabetic';
+  const chars=[['0',500],['2',500],['7',500],['0',700],['2',700],['7',700],['*',500],['*',700]];
+  for(let i=0;i<chars.length;i++){
+    const [ch,w]=chars[i];
+    x.font=`${w} 250px "TT Drugs"`;
+    const width=x.measureText(ch).width;
+    x.save();x.translate(i*128+64,218);
+    x.scale(Math.min(1,94/Math.max(1,width)),1);
+    x.fillText(ch,0,0);x.restore();
+  }
+  return c;
+}
+
+function initGL(){
+  if(glReady)return;
+  if(!gl)throw Error('WebGL недоступен в этом браузере');
+  program=gl.createProgram();
+  gl.attachShader(program,compile(gl.VERTEX_SHADER,VERT));
+  gl.attachShader(program,compile(gl.FRAGMENT_SHADER,FRAG));
+  gl.linkProgram(program);
+  if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const b=gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER,b);
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const a=gl.getAttribLocation(program,'a');
+  gl.enableVertexAttribArray(a);
+  gl.vertexAttribPointer(a,2,gl.FLOAT,false,0,0);
+  for(const n of ['uVid','uField','uGly','uCover','uRes','uA','uB','uC','uDpr','uSnow','uTime','uStr'])loc[n]=gl.getUniformLocation(program,n);
+  vidTex=texture(0);fieldTex=texture(1);glyphTex=texture(2);
+  gl.uniform1i(loc.uVid,0);gl.uniform1i(loc.uField,1);gl.uniform1i(loc.uGly,2);
+  gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,glyphTex);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,makeAtlas());
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+  glReady=true;
+}
+
+function compile(type,source){
+  const sh=gl.createShader(type);
+  gl.shaderSource(sh,source);gl.compileShader(sh);
+  if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+
+function blur(src,dst,r){
+  const inv=1/(2*r+1);
+  for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){
+    let v=0;
+    for(let k=-r;k<=r;k++)v+=src[y*fw+clamp(x+k,0,fw-1)];
+    blurTmp[y*fw+x]=v*inv;
+  }
+  for(let y=0;y<fh;y++)for(let x=0;x<fw;x++){
+    let v=0;
+    for(let k=-r;k<=r;k++)v+=blurTmp[clamp(y+k,0,fh-1)*fw+x];
+    dst[y*fw+x]=v*inv;
+  }
+}
+
+function updateMotion(dt){
+  fieldCtx.save();
+  fieldCtx.setTransform(-1,0,0,1,fw,0);
+  fieldCtx.drawImage(video,0,0,fw,fh);
+  fieldCtx.restore();
+  const d=fieldCtx.getImageData(0,0,fw,fh).data,dec=Math.exp(-dt*3.5);
+  for(let i=0;i<fw*fh;i++){
+    const j=i*4,g=d[j]*.3+d[j+1]*.59+d[j+2]*.11;
+    const delta=hasPrev?clamp((Math.abs(g-prev[i])-6)/30):0;
+    prev[i]=g;motion[i]=Math.max(delta,motion[i]*dec);
+  }
+  hasPrev=true;
+  blur(motion,motion,1);blur(motion,motion,1);
+  for(let i=0;i<fw*fh;i++)fieldPixels[i*4]=clamp(motion[i]*1.8)*255;
+}
+
+function resize(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  const vw=video.videoWidth,vh=video.videoHeight;
+  if(w===viewW&&h===viewH&&vw===viewVideoW&&vh===viewVideoH)return;
+  viewW=w;viewH=h;viewVideoW=vw;viewVideoH=vh;
+  if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+  gl.viewport(0,0,w,h);
+  const a=vw/vh,A=w/h;
+  gl.uniform2f(loc.uCover,a>A?A/a:1,a>A?1:a/A);
+  gl.uniform2f(loc.uRes,w,h);
+  gl.uniform1f(loc.uDpr,dpr);
+}
+
+function resizeOverlay(){
+  const dpr=Math.min(devicePixelRatio||1,2);
+  const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);
+  if(w===overlayW&&h===overlayH&&dpr===overlayDpr)return;
+  overlayW=w;overlayH=h;overlayDpr=dpr;
+  overlay.width=w;overlay.height=h;
+  overlay.style.width=innerWidth+'px';
+  overlay.style.height=innerHeight+'px';
+  overlayCtx.setTransform(dpr,0,0,dpr,0,0);
+}
+
+function spawnOverlayParticle(){
+  const star=snowMode===1;
+  const size=star?10+Math.random()*13:13+Math.random()*9;
+  overlayParticles.push({
+    x:Math.random()*innerWidth,
+    y:-size*(star?2:5)-Math.random()*innerHeight*.25,
+    size,
+    speed:star?22+Math.random()*45:28+Math.random()*38,
+    drift:(Math.random()-.5)*(star?12:7),
+    alpha:.55+Math.random()*.4,
+    bold:Math.random()>.5,
+    type:star?'star':'numbers'
+  });
+}
+
+function updateOverlay(now){
+  resizeOverlay();
+  const ctx=overlayCtx;
+  const w=innerWidth,h=innerHeight;
+  ctx.clearRect(0,0,w,h);
+
+  if(!overlayEnabled||snowMode===0){
+    overlayParticles.length=0;
+    overlaySpawnClock=0;
+    lastOverlayTime=now;
+    return;
+  }
+
+  const dt=lastOverlayTime?Math.min(.05,(now-lastOverlayTime)/1000):.016;
+  lastOverlayTime=now;
+  overlaySpawnClock+=dt;
+
+  const spawnInterval=snowMode===1?.22:.48;
+  while(overlaySpawnClock>=spawnInterval){
+    overlaySpawnClock-=spawnInterval;
+    spawnOverlayParticle();
+  }
+
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  for(let i=overlayParticles.length-1;i>=0;i--){
+    const p=overlayParticles[i];
+    p.y+=p.speed*dt;
+    p.x+=p.drift*dt;
+
+    ctx.globalAlpha=p.alpha;
+    ctx.fillStyle='#fff';
+    ctx.font=`${p.bold?700:500} ${p.size}px "TT Drugs", sans-serif`;
+
+    if(p.type==='star'){
+      ctx.fillText('*',p.x,p.y);
+    }else{
+      const chars=['2','0','2','7'];
+      const step=p.size*.92;
+      for(let j=0;j<4;j++){
+        ctx.fillText(chars[j],p.x,p.y+j*step);
+      }
+    }
+
+    if(p.y>h+p.size*5||p.x<-40||p.x>w+40){
+      overlayParticles.splice(i,1);
+    }
+  }
+  ctx.globalAlpha=1;
+}
+
+function draw(now){
+  raf=requestAnimationFrame(draw);
+  if(!video.videoWidth||video.readyState<2)return;
+  const t=now/1000;
+  const dt=lastTime?Math.min(.1,Math.max(.001,t-lastTime)):.033;
+  lastTime=t;
+
+  if(video.currentTime!==lastVideoTime){
+    lastVideoTime=video.currentTime;
+    const md=lastMotionTime?Math.min(.1,Math.max(.001,t-lastMotionTime)):.033;
+    lastMotionTime=t;
+    updateMotion(md);
+
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,vidTex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,video);
+
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D,fieldTex);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,fw,fh,0,gl.RGBA,gl.UNSIGNED_BYTE,fieldPixels);
+  }
+
+  resize();
+  gl.uniform1f(loc.uA,cell);
+  gl.uniform1f(loc.uB,color?1:0);
+  gl.uniform1f(loc.uC,invert?1:0);
+  gl.uniform1f(loc.uSnow,overlayEnabled?0:snowMode);
+  gl.uniform1f(loc.uTime,t);
+  gl.uniform1f(loc.uStr,strength);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+
+  updateOverlay(now);
+}
+
+function setStatus(text,error=false){
+  statusEl.firstChild.textContent=text;
+  statusEl.style.color=error?'#ffb4b4':'#fff';
+  $('retry').style.display=error?'inline-block':'none';
+}
+
+async function startCamera(){
+  try{
+    setStatus('Загружаем шрифт…');
+    await Promise.all([
+      document.fonts.load('500 250px "TT Drugs"'),
+      document.fonts.load('700 250px "TT Drugs"')
+    ]);
+    initGL();
+    resizeOverlay();
+    setStatus('Запрашиваем доступ к камере…');
+    const touch=matchMedia('(pointer:coarse)').matches,w=touch?960:1280,h=touch?540:720;
+    const constraints=[
+      {video:{facingMode:'user',width:{ideal:w},height:{ideal:h}},audio:false},
+      {video:{facingMode:'user'},audio:false},
+      {video:true,audio:false}
+    ];
+    let err;
+    for(const c of constraints){
+      try{stream=await navigator.mediaDevices.getUserMedia(c);break;}
+      catch(e){
+        err=e;
+        if(e.name==='NotAllowedError'||e.name==='SecurityError')throw e;
+      }
+    }
+    if(!stream)throw err||Error('Камера не найдена');
+    video.srcObject=stream;
+    await video.play();
+    setStatus('');
+    statusEl.style.display='none';
+    cancelAnimationFrame(raf);
+    raf=requestAnimationFrame(draw);
+  }catch(e){
+    setStatus(cameraError(e),true);
+    console.error(e);
+  }
+}
+
+function cameraError(e){
+  if(!navigator.mediaDevices?.getUserMedia)return 'Камера доступна только через HTTPS или localhost.';
+  if(e.name==='NotAllowedError'||e.name==='SecurityError')return 'Нет доступа к камере. Разрешите доступ сайту.';
+  if(e.name==='NotFoundError')return 'Камера не найдена.';
+  if(e.name==='NotReadableError')return 'Камера занята другим приложением.';
+  return 'Не удалось запустить камеру: '+(e.message||e);
+}
+
+$('retry').addEventListener('click',startCamera);
+$('size').addEventListener('input',e=>{
+  cell=+e.target.value;
+  $('sizeOut').value=cell;
+});
+$('strength').addEventListener('input',e=>{
+  strength=+e.target.value;
+  $('strengthOut').value=strength.toFixed(1);
+});
+
+$('color').onclick=()=>{
+  color=!color;
+  $('color').classList.toggle('active',color);
+  $('color').textContent='Цветные: '+(color?'вкл.':'выкл.');
+};
+
+$('invert').onclick=()=>{
+  invert=!invert;
+  $('invert').classList.toggle('active',invert);
+  $('invert').textContent='Светлый фон: '+(invert?'вкл.':'выкл.');
+};
+
+function setSnowMode(mode){
+  snowMode=snowMode===mode?0:mode;
+  const stars=snowMode===1,nums=snowMode===2;
+  $('snow').classList.toggle('active',stars);
+  $('snow2027').classList.toggle('active',nums);
+  $('snow').textContent='Снежинки *: '+(stars?'вкл.':'выкл.');
+  $('snow2027').textContent='2027 ↓: '+(nums?'вкл.':'выкл.');
+  overlayParticles.length=0;
+  overlaySpawnClock=0;
+}
+
+$('snow').onclick=()=>setSnowMode(1);
+$('snow2027').onclick=()=>setSnowMode(2);
+
+$('overlayMode').onclick=()=>{
+  overlayEnabled=!overlayEnabled;
+  $('overlayMode').classList.toggle('active',overlayEnabled);
+  $('overlayMode').textContent='Поверх: '+(overlayEnabled?'вкл.':'выкл.');
+  overlayParticles.length=0;
+  overlaySpawnClock=0;
+  lastOverlayTime=0;
+};
+
+let hideTimer;
+function showPanel(){
+  $('panel').classList.remove('hidden');
+  clearTimeout(hideTimer);
+  hideTimer=setTimeout(()=>$('panel').classList.add('hidden'),9000);
+}
+$('hide').onclick=()=>{
+  $('panel').classList.add('hidden');
+  clearTimeout(hideTimer);
+};
+addEventListener('pointerdown',showPanel,{passive:true});
+addEventListener('keydown',showPanel);
+addEventListener('resize',()=>{
+  if(gl)resize();
+  resizeOverlay();
+});
+addEventListener('pagehide',()=>{
+  cancelAnimationFrame(raf);
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+});
+startCamera();
+</script>
+</body>
+</html>
