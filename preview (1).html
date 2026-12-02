@@ -1,0 +1,632 @@
+
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Geometric Facets</title>
+
+<style>
+*{box-sizing:border-box}
+
+body{
+ margin:0;
+ background:#101010;
+ color:#eee;
+ font:14px Arial,sans-serif;
+ display:flex;
+ flex-direction:column;
+ min-height:100vh
+}
+
+header{
+ padding:16px 20px;
+ font-size:18px;
+ letter-spacing:2px
+}
+
+main{
+ flex:1;
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ padding:10px;
+ gap:12px
+}
+
+#stage{
+ width:100%;
+ max-width:1100px;
+ aspect-ratio:4/3;
+ background:#000;
+ overflow:hidden
+}
+
+canvas{
+ width:100%;
+ height:100%;
+ display:block
+}
+
+.controls{
+ width:100%;
+ max-width:1100px;
+ background:#1b1b1b;
+ padding:16px;
+ border-radius:8px;
+ display:grid;
+ grid-template-columns:repeat(3,1fr);
+ gap:16px
+}
+
+.control{
+ display:flex;
+ flex-direction:column;
+ gap:8px
+}
+
+.control label{
+ color:#aaa;
+ font-size:12px
+}
+
+input[type=range]{
+ width:100%;
+ accent-color:#ddd
+}
+
+button,.upload{
+ border:1px solid #555;
+ background:#292929;
+ color:white;
+ padding:11px 15px;
+ border-radius:5px;
+ cursor:pointer;
+ text-align:center
+}
+
+button.active{
+ background:#eee;
+ color:#111
+}
+
+.upload{display:inline-block}
+input[type=file]{display:none}
+
+.actions{
+ display:flex;
+ gap:8px;
+ flex-wrap:wrap;
+ width:100%;
+ max-width:1100px
+}
+
+.value{
+ color:white;
+ float:right
+}
+
+@media(max-width:600px){
+ .controls{grid-template-columns:repeat(2,1fr)}
+ header{font-size:15px}
+}
+</style>
+</head>
+
+<body>
+
+<header>GEOMETRIC / FACETS</header>
+
+<main>
+
+ <div id="stage">
+  <canvas id="canvas"></canvas>
+ </div>
+
+ <div class="actions">
+  <button id="camera">Включить камеру</button>
+
+  <label class="upload" for="file">
+   Загрузить фото
+  </label>
+
+  <input id="file" type="file" accept="image/*">
+
+  <button id="pause">Пауза</button>
+  <button id="invert">Инверсия</button>
+  <button id="mirror" class="active">Зеркало</button>
+ </div>
+
+ <section class="controls">
+
+  <div class="control">
+   <label>Количество линий
+    <span class="value" id="vLines"></span>
+   </label>
+   <input id="lines" type="range"
+    min="10" max="180" value="65">
+  </div>
+
+  <div class="control">
+   <label>Направления
+    <span class="value" id="vAngles"></span>
+   </label>
+   <input id="angles" type="range"
+    min="2" max="12" value="6">
+  </div>
+
+  <div class="control">
+   <label>Контраст
+    <span class="value" id="vContrast"></span>
+   </label>
+   <input id="contrast" type="range"
+    min="0.5" max="4" step=".1" value="2">
+  </div>
+
+  <div class="control">
+   <label>Толщина линий
+    <span class="value" id="vWidth"></span>
+   </label>
+   <input id="width" type="range"
+    min=".3" max="3" step=".1" value="1">
+  </div>
+
+  <div class="control">
+   <label>Плотность
+    <span class="value" id="vDensity"></span>
+   </label>
+   <input id="density" type="range"
+    min="0" max="100" value="50">
+  </div>
+
+  <div class="control">
+   <label>Скорость
+    <span class="value" id="vSpeed"></span>
+   </label>
+   <input id="speed" type="range"
+    min="1" max="20" value="7">
+  </div>
+
+ </section>
+</main>
+
+<video id="video" autoplay playsinline muted
+ style="display:none"></video>
+
+<script>
+const canvas=document.getElementById('canvas');
+const ctx=canvas.getContext('2d');
+
+const video=document.getElementById('video');
+
+const source=document.createElement('canvas');
+const sx=source.getContext('2d',{
+ willReadFrequently:true
+});
+
+let image=null;
+let stream=null;
+let running=true;
+let mirrored=true;
+let inverted=false;
+let lastFrame=0;
+
+const $=id=>document.getElementById(id);
+
+const controls=[
+ 'lines','angles','contrast',
+ 'width','density','speed'
+];
+
+function values(){
+ const v={};
+
+ controls.forEach(k=>{
+  v[k]=Number($(k).value);
+
+  $('v'+k[0].toUpperCase()+k.slice(1))
+   .textContent=v[k];
+ });
+
+ return v;
+}
+
+function resize(){
+ const w=canvas.clientWidth;
+ const h=canvas.clientHeight;
+ const d=Math.min(devicePixelRatio||1,2);
+
+ canvas.width=Math.round(w*d);
+ canvas.height=Math.round(h*d);
+
+ draw();
+}
+
+function endpoints(angle,offset,w,h){
+ const nx=Math.cos(angle);
+ const ny=Math.sin(angle);
+ const pts=[];
+
+ const add=(x,y)=>{
+  if(x>=-0.01&&x<=w+0.01&&
+     y>=-0.01&&y<=h+0.01){
+
+   if(!pts.some(p=>
+    Math.hypot(p.x-x,p.y-y)<.5
+   )){
+    pts.push({x,y});
+   }
+  }
+ };
+
+ if(Math.abs(ny)>.0001){
+  add(0,offset/ny);
+  add(w,(offset-w*nx)/ny);
+ }
+
+ if(Math.abs(nx)>.0001){
+  add(offset/nx,0);
+  add((offset-h*ny)/nx,h);
+ }
+
+ if(pts.length<2)return null;
+
+ return [pts[0],pts[1]];
+}
+
+const fillCanvas=document.createElement('canvas');
+const fx=fillCanvas.getContext('2d');
+
+function draw(){
+
+ if(!image)return;
+
+ const iw=image.videoWidth||image.naturalWidth||image.width;
+ const ih=image.videoHeight||image.naturalHeight||image.height;
+ if(!iw||!ih)return;
+
+ const w=canvas.width;
+ const h=canvas.height;
+ const v=values();
+
+ // Рабочее разрешение для расчёта ячеек
+ const ww=Math.min(w,900);
+ const wh=Math.max(1,Math.round(ww*h/w));
+ const k=w/ww;
+
+ source.width=ww;
+ source.height=wh;
+
+ sx.save();
+ sx.clearRect(0,0,ww,wh);
+
+ if(mirrored){
+  sx.translate(ww,0);
+  sx.scale(-1,1);
+ }
+
+ // Заполнение кадра без искажения пропорций
+ const sc=Math.max(ww/iw,wh/ih);
+ const dw=iw*sc,dh=ih*sc;
+ sx.drawImage(image,(ww-dw)/2,(wh-dh)/2,dw,dh);
+ sx.restore();
+
+ const px=sx.getImageData(0,0,ww,wh).data;
+
+ // Тёмность точки (для выбора линий)
+ function darkness(x,y){
+  const X=Math.max(0,Math.min(ww-1,Math.floor(x)));
+  const Y=Math.max(0,Math.min(wh-1,Math.floor(y)));
+  const i=(Y*ww+X)*4;
+
+  let b=(px[i]*.299+px[i+1]*.587+px[i+2]*.114)/255;
+  if(inverted)b=1-b;
+
+  return Math.max(0,Math.min(1,(.5-b)*v.contrast+.5));
+ }
+
+ const diagonal=Math.hypot(w,h);
+ const count=v.lines;
+ const D=v.angles;
+ const size=2*count+1;
+
+ // Доля линий, которые остаются в каждом направлении
+ const keepShare=.2+v.density/100*.7;
+
+ const lines=[];
+ const prefix=[];
+ const kx=new Float64Array(D);
+ const ky=new Float64Array(D);
+
+ // 1. Выбор линий: остаются те, что идут по тёмным местам
+ for(let a=0;a<D;a++){
+
+  const angle=a*Math.PI/D;
+  const nx=Math.cos(angle);
+  const ny=Math.sin(angle);
+
+  kx[a]=nx*k*count/diagonal;
+  ky[a]=ny*k*count/diagonal;
+
+  const cands=[];
+
+  for(let j=-count;j<=count;j++){
+
+   const ends=endpoints(angle,(j/count)*diagonal,w,h);
+   if(!ends)continue;
+
+   const [p1,p2]=ends;
+   const len=Math.hypot(p2.x-p1.x,p2.y-p1.y)/k;
+   const samples=Math.max(12,Math.floor(len/4));
+
+   let total=0;
+
+   for(let s=0;s<samples;s++){
+    const t=s/(samples-1);
+    total+=darkness(
+     (p1.x+(p2.x-p1.x)*t)/k,
+     (p1.y+(p2.y-p1.y)*t)/k
+    );
+   }
+
+   cands.push({j,p1,p2,score:total/samples});
+  }
+
+  const flags=new Uint8Array(size);
+
+  if(cands.length){
+   const sorted=cands.map(c=>c.score).sort((p,q)=>q-p);
+   const cut=sorted[Math.max(0,Math.min(
+    sorted.length-1,
+    Math.round(sorted.length*keepShare)-1
+   ))];
+
+   for(const c of cands){
+    if(c.score>=cut){
+     flags[c.j+count]=1;
+     lines.push(c);
+    }
+   }
+  }
+
+  // prefix[i] = номер полосы между оставленными линиями
+  const pre=new Int32Array(size);
+  let acc=0;
+  for(let i=0;i<size;i++){
+   acc+=flags[i];
+   pre[i]=acc;
+  }
+  prefix.push(pre);
+ }
+
+ // 2. Каждый пиксель -> ячейка пересечений оставленных линий
+ const cellOf=new Int32Array(ww*wh);
+ const map=new Map();
+ const sr=[],sg=[],sb=[],sn=[];
+ const maxI=size-1;
+
+ let o=0;
+
+ for(let y=0;y<wh;y++){
+  for(let x=0;x<ww;x++,o++){
+
+   let h1=2166136261|0;
+   let h2=7;
+
+   for(let a=0;a<D;a++){
+    let i=Math.floor(
+     (x+.5)*kx[a]+(y+.5)*ky[a]
+    )+count;
+
+    if(i<0)i=0;else if(i>maxI)i=maxI;
+
+    const id=prefix[a][i];
+    h1=Math.imul(h1^id,16777619);
+    h2=(h2*131+id)%2097152;
+   }
+
+   const key=(h1>>>0)*2097152+h2;
+   let c=map.get(key);
+
+   if(c===undefined){
+    c=sr.length;
+    map.set(key,c);
+    sr.push(0);sg.push(0);sb.push(0);sn.push(0);
+   }
+
+   cellOf[o]=c;
+
+   const q=o*4;
+   sr[c]+=px[q];
+   sg[c]+=px[q+1];
+   sb[c]+=px[q+2];
+   sn[c]++;
+  }
+ }
+
+ // 3. Усреднённый цвет ячейки (плоская векторная заливка)
+ const cf=1+(v.contrast-2)*.3;
+ const cl=n=>n<0?0:n>255?255:n;
+ const cells=sr.length;
+ const cr=new Uint8ClampedArray(cells);
+ const cg=new Uint8ClampedArray(cells);
+ const cb=new Uint8ClampedArray(cells);
+
+ for(let c=0;c<cells;c++){
+  const n=sn[c];
+  cr[c]=cl((sr[c]/n-128)*cf+128);
+  cg[c]=cl((sg[c]/n-128)*cf+128);
+  cb[c]=cl((sb[c]/n-128)*cf+128);
+ }
+
+ fillCanvas.width=ww;
+ fillCanvas.height=wh;
+
+ const out=fx.createImageData(ww,wh);
+ const od=out.data;
+
+ for(let i=0,q=0;i<cellOf.length;i++,q+=4){
+  const c=cellOf[i];
+  od[q]=cr[c];
+  od[q+1]=cg[c];
+  od[q+2]=cb[c];
+  od[q+3]=255;
+ }
+
+ fx.putImageData(out,0,0);
+
+ // 4. Вывод: заливка + линии
+ ctx.clearRect(0,0,w,h);
+ ctx.fillStyle=inverted?'#080808':'#f5f5f5';
+ ctx.fillRect(0,0,w,h);
+
+ ctx.imageSmoothingEnabled=true;
+ ctx.imageSmoothingQuality='high';
+ ctx.drawImage(fillCanvas,0,0,w,h);
+
+ ctx.lineCap='butt';
+ ctx.lineWidth=v.width*(w/900);
+ ctx.strokeStyle=inverted
+  ?'rgba(255,255,255,.9)'
+  :'rgba(8,8,8,.9)';
+
+ ctx.beginPath();
+ for(const line of lines){
+  ctx.moveTo(line.p1.x,line.p1.y);
+  ctx.lineTo(line.p2.x,line.p2.y);
+ }
+ ctx.stroke();
+}
+
+// Камера
+async function startCamera(){
+
+ try{
+
+  if(stream){
+   stream.getTracks().forEach(t=>t.stop());
+  }
+
+  stream=await navigator.mediaDevices.getUserMedia({
+   video:{
+    facingMode:'user',
+    width:{ideal:1280},
+    height:{ideal:720}
+   },
+   audio:false
+  });
+
+  video.srcObject=stream;
+
+  await video.play();
+
+  image=video;
+  running=true;
+
+  $('pause').textContent='Пауза';
+
+ }catch(e){
+
+  alert(
+   'Не удалось подключить камеру. '+
+   'Проверь разрешение браузера.'
+  );
+ }
+}
+
+$('camera').onclick=startCamera;
+
+// Загрузка фотографии
+$('file').onchange=e=>{
+
+ const file=e.target.files[0];
+
+ if(!file)return;
+
+ const img=new Image();
+
+ img.onload=()=>{
+
+  image=img;
+  running=false;
+
+  $('pause').textContent='Продолжить';
+
+  draw();
+
+  URL.revokeObjectURL(img.src);
+ };
+
+ img.onerror=()=>{
+  alert('Не удалось загрузить изображение');
+ };
+
+ img.src=URL.createObjectURL(file);
+};
+
+// Пауза
+$('pause').onclick=()=>{
+
+ running=!running;
+
+ $('pause').textContent=
+  running?'Пауза':'Продолжить';
+
+ if(running)draw();
+};
+
+// Инверсия
+$('invert').onclick=()=>{
+
+ inverted=!inverted;
+
+ $('invert').classList.toggle(
+  'active',inverted
+ );
+
+ draw();
+};
+
+// Зеркальное отражение
+$('mirror').onclick=()=>{
+
+ mirrored=!mirrored;
+
+ $('mirror').classList.toggle(
+  'active',mirrored
+ );
+
+ draw();
+};
+
+// Регуляторы
+controls.forEach(k=>{
+ $(k).addEventListener('input',draw);
+});
+
+// Обновление камеры
+function animate(time){
+
+ requestAnimationFrame(animate);
+
+ if(!running||image!==video||
+    video.readyState<2)return;
+
+ const interval=1000/Number($('speed').value);
+
+ if(time-lastFrame<interval)return;
+
+ lastFrame=time;
+
+ draw();
+}
+
+window.addEventListener('resize',resize);
+
+resize();
+
+requestAnimationFrame(animate);
+
+</script>
+</body>
+</html>
