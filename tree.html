@@ -75,14 +75,15 @@ function build(){
   garland=[];let n=0;
   const total=5*6.2832;
   for(let sw=0;sw<5;sw++){
-    let idx=0,lx=null,ly=null;
+    let idx=0,lx=null,ly=null,need=0;
     for(let p=0;p<6.2832;p+=0.01){
       const phi=sw*6.2832+p,th=p-1.5708,s=phi/total;
       const y=botY-0.5-s*(botY-topY)*0.93,hw=half(y);if(hw<0)continue;
       const x=cx+hw*0.97*Math.sin(th);if(Math.cos(th)<=0.05)continue;
       const gx=Math.round(x),gy=Math.round(y);
-      if(lx===null||Math.hypot(gx-lx,(gy-ly)*ch/cw)>=2){
-        garland.push({x:gx,y:gy,c:WORD[idx%7],col:LIGHTS[idx%5],ph:n*0.4});idx++;n++;lx=gx;ly=gy;
+      if(lx===null||Math.hypot(gx-lx,(gy-ly)*ch/cw)>=need){
+        garland.push({x:gx,y:gy,c:WORD[idx%7],col:LIGHTS[idx%5],ph:n*0.4});
+        need=(idx%7===2||idx%7===6)?5:1;idx++;n++;lx=gx;ly=gy;
       }
     }
   }
