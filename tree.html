@@ -111,14 +111,15 @@ async function startCam(){
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('unsupported');
     stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:320},height:{ideal:240}},audio:false});
-    vid.srcObject=stream;await vid.play();camOn=true;resetCam();setBtn();
+    vid.srcObject=stream;await vid.play();camOn=true;resetCam();setBtn();loadPose();
     toast('Камера включена. Отойдите на секунду, чтобы запомнить фон');
   }catch(e){camOn=false;setBtn();toast('Нет доступа к камере. Откройте страницу в браузере и разрешите камеру')}
 }
-function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;camOn=false;mask.fill(0);setBtn()}
+function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;camOn=false;mask.fill(0);tracks=[];poseTracks=[];setBtn()}
 btn.addEventListener('click',()=>camOn?stopCam():startCam());
 
 function processCam(){
+  if(poseState==='ready')return;
   if(!camOn||vid.readyState<2||!vid.videoWidth)return;
   const s=Math.max(W/vid.videoWidth,H/vid.videoHeight),dw=vid.videoWidth*s,dh=vid.videoHeight*s;
   octx.setTransform(-1,0,0,1,COLS,0);
@@ -143,30 +144,114 @@ function processCam(){
   }
 }
 
-let tracks=[];
+let tracks=[],poseTracks=[],landmarker=null,poseState='idle',lastDetect=0,lastVT=-1;
+function setC(cells,x,y,c){x=Math.round(x);y=Math.round(y);if(x>=0&&x<COLS&&y>=0&&y<ROWS)cells.set(y*1000+x,c)}
+function segTo(cells,x0,y0,x1,y1){
+  x0=Math.round(x0);y0=Math.round(y0);x1=Math.round(x1);y1=Math.round(y1);
+  const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(dx),Math.abs(dy));
+  const ang=Math.atan2(Math.abs(dy)*ch,Math.abs(dx)*cw)*57.3;
+  const c=ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/');
+  for(let i=0;i<=n;i++)setC(cells,x0+(n?dx*i/n:0),y0+(n?dy*i/n:0),c);
+}
+function headBox(cells,cxh,top,HW,hh){
+  const x0=cxh-(HW>>1),x1=x0+HW-1;
+  for(let r=0;r<hh;r++){const y=top+r;
+    if(r===0)for(let x=x0+1;x<x1;x++)setC(cells,x,y,'_');
+    else{setC(cells,x0,y,'(');setC(cells,x1,y,')');if(r===hh-1)for(let x=x0+1;x<x1;x++)setC(cells,x,y,'¯')}}
+  const ey=top+Math.max(1,Math.floor(hh/2)),ex=Math.max(1,Math.round(HW*0.28));
+  setC(cells,x0+ex,ey,'^');setC(cells,x1-ex,ey,'^');if(ey+1<top+hh-1)setC(cells,cxh,ey+1,'_');
+}
+function flush(cells){
+  setFont(ctx,true);ctx.shadowColor='#8fe9ff';ctx.shadowBlur=ch*0.5;
+  for(const[k,c]of cells){
+    const x=k%1000,y=(k/1000)|0;
+    ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(ox+x*cw,y*ch,cw+0.5,ch+0.5);
+    put(ctx,x,y,c,'#8fe9ff',0.95);
+  }
+  ctx.shadowBlur=0;setFont(ctx,false);
+}
+
+// ---- real pose (MediaPipe) : every joint of every person is tracked
+async function loadPose(){
+  if(poseState!=='idle')return;poseState='loading';
+  try{
+    const V='0.10.14',B=`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}`;
+    const m=await import(`${B}/vision_bundle.mjs`);
+    const fs=await m.FilesetResolver.forVisionTasks(`${B}/wasm`);
+    const model='https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task';
+    const mk=d=>m.PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:model,delegate:d},runningMode:'VIDEO',numPoses:4,minPoseDetectionConfidence:0.5,minPosePresenceConfidence:0.5,minTrackingConfidence:0.5});
+    try{landmarker=await mk('GPU')}catch(e){landmarker=await mk('CPU')}
+    poseState='ready';toast('Распознавание рук и ног включено');
+  }catch(e){console.error(e);poseState='failed';toast('Модель поз не загрузилась, работает упрощённый режим')}
+}
+function detectPose(ms){
+  if(poseState!=='ready'||!camOn||vid.readyState<2||!vid.videoWidth||ms-lastDetect<45||vid.currentTime===lastVT)return;
+  lastDetect=ms;lastVT=vid.currentTime;
+  const res=landmarker.detectForVideo(vid,performance.now());
+  const s=Math.max(W/vid.videoWidth,H/vid.videoHeight),dw=vid.videoWidth*s,dh=vid.videoHeight*s;
+  const dets=res.landmarks.map(lm=>lm.map(p=>[((W-dw)/2+(1-p.x)*dw-ox)/cw,((H-dh)/2+p.y*dh)/ch,p.visibility===undefined?1:p.visibility]));
+  for(const t of poseTracks)t.hit=false;
+  for(const d of dets){
+    const cx0=(d[11][0]+d[12][0])/2,cy0=(d[11][1]+d[12][1])/2;let best=null,bd=18;
+    for(const t of poseTracks){if(t.hit)continue;const dd=Math.abs(t.cx-cx0)+Math.abs(t.cy-cy0);if(dd<bd){bd=dd;best=t}}
+    if(best){d.forEach((p,i)=>{const o=best.pts[i];o[0]+=(p[0]-o[0])*0.6;o[1]+=(p[1]-o[1])*0.6;o[2]=p[2]});best.cx=cx0;best.cy=cy0;best.hit=true;best.miss=0;best.age++}
+    else poseTracks.push({pts:d,cx:cx0,cy:cy0,hit:true,miss:0,age:1});
+  }
+  for(const t of poseTracks)if(!t.hit)t.miss++;
+  poseTracks=poseTracks.filter(t=>t.miss<=4);
+}
+function drawPose(pts){
+  const V=i=>pts[i][2]>0.4,cells=new Map(),S1=pts[11],S2=pts[12];
+  if(!V(11)||!V(12))return;
+  const sw=Math.hypot(S1[0]-S2[0],(S1[1]-S2[1])*ch/cw);
+  const HW=Math.max(3,Math.round(sw*0.45)|1),hh=Math.max(2,Math.round(HW*0.7));
+  const shY=Math.min(S1[1],S2[1]),nose=pts[0];
+  const hx=Math.round(V(0)?nose[0]:(S1[0]+S2[0])/2);
+  const top=Math.round(Math.min((V(0)?nose[1]:shY-hh)-hh/2,shY-hh-1));
+  headBox(cells,hx,top,HW,hh);
+  segTo(cells,S1[0],S1[1],S2[0],S2[1]);
+  // torso: real hips if visible, otherwise a short body down the frame
+  let H1=pts[23],H2=pts[24];
+  const hipsOk=V(23)&&V(24);
+  if(!hipsOk){const hy=Math.min(ROWS-1,shY+sw*cw/ch*1.3);H1=[S1[0],hy];H2=[S2[0],hy]}
+  segTo(cells,S1[0],S1[1],H1[0],H1[1]);segTo(cells,S2[0],S2[1],H2[0],H2[1]);segTo(cells,H1[0],H1[1],H2[0],H2[1]);
+  // arms and legs follow elbows, wrists, knees and ankles
+  const limb=(a,b,c,end)=>{
+    if(!V(b))return;segTo(cells,pts[a][0],pts[a][1],pts[b][0],pts[b][1]);
+    if(!V(c)){setC(cells,pts[b][0],pts[b][1],end);return}
+    segTo(cells,pts[b][0],pts[b][1],pts[c][0],pts[c][1]);setC(cells,pts[c][0],pts[c][1],end);
+  };
+  limb(11,13,15,'o');limb(12,14,16,'o');
+  if(hipsOk){limb(23,25,27,'o');limb(24,26,28,'o')}
+  flush(cells);
+}
+
+// ---- fallback: figure from the silhouette only (when the pose model is unavailable)
 function findPeople(){
-  const seen=new Uint8Array(COLS*ROWS),out=[];
-  for(let s0=0;s0<mask.length;s0++){
-    if(!mask[s0]||seen[s0])continue;
-    const q=[s0];seen[s0]=1;
+  const n=COLS*ROWS,seen=new Uint8Array(n),dm=new Uint8Array(n),out=[];
+  for(let i=0;i<n;i++)if(mask[i]){const x=i%COLS,y=(i/COLS)|0;dm[i]=1;
+    if(x>0)dm[i-1]=1;if(x<COLS-1)dm[i+1]=1;if(y>0)dm[i-COLS]=1;if(y<ROWS-1)dm[i+COLS]=1}
+  for(let s0=0;s0<n;s0++){
+    if(!dm[s0]||seen[s0])continue;
+    const q=[s0],cells=[];seen[s0]=1;
     for(let h=0;h<q.length;h++){
-      const i=q[h],x=i%COLS,y=(i/COLS)|0;
-      if(x>0&&mask[i-1]&&!seen[i-1]){seen[i-1]=1;q.push(i-1)}
-      if(x<COLS-1&&mask[i+1]&&!seen[i+1]){seen[i+1]=1;q.push(i+1)}
-      if(y>0&&mask[i-COLS]&&!seen[i-COLS]){seen[i-COLS]=1;q.push(i-COLS)}
-      if(y<ROWS-1&&mask[i+COLS]&&!seen[i+COLS]){seen[i+COLS]=1;q.push(i+COLS)}
+      const i=q[h],x=i%COLS,y=(i/COLS)|0;if(mask[i])cells.push(i);
+      if(x>0&&dm[i-1]&&!seen[i-1]){seen[i-1]=1;q.push(i-1)}
+      if(x<COLS-1&&dm[i+1]&&!seen[i+1]){seen[i+1]=1;q.push(i+1)}
+      if(y>0&&dm[i-COLS]&&!seen[i-COLS]){seen[i-COLS]=1;q.push(i-COLS)}
+      if(y<ROWS-1&&dm[i+COLS]&&!seen[i+COLS]){seen[i+COLS]=1;q.push(i+COLS)}
     }
-    if(q.length<25)continue;
+    if(cells.length<Math.max(60,0.025*n))continue;
     let minY=1e9,maxY=-1,minX=1e9,maxX=-1;
-    for(const i of q){const x=i%COLS,y=(i/COLS)|0;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}
-    const h=maxY-minY+1;if(h<6)continue;
+    for(const i of cells){const x=i%COLS,y=(i/COLS)|0;minX=Math.min(minX,x);maxX=Math.max(maxX,x);minY=Math.min(minY,y);maxY=Math.max(maxY,y)}
+    const h=maxY-minY+1;if(h<12||h*ch<0.9*(maxX-minX+1)*cw)continue;
     const hh=Math.max(2,Math.round(h*0.18));let sx=0,c=0;
-    for(const i of q)if(((i/COLS)|0)<minY+hh){sx+=i%COLS;c++}
+    for(const i of cells)if(((i/COLS)|0)<minY+hh){sx+=i%COLS;c++}
     let lx=1e9,ly=0,rx=-1,ry=0,fl=1e9,fr=-1;
-    for(const i of q){const x=i%COLS,y=(i/COLS)|0;
+    for(const i of cells){const x=i%COLS,y=(i/COLS)|0;
       if(y>=minY+hh+1){if(x<lx){lx=x;ly=y}if(x>rx){rx=x;ry=y}}
       if(y>=maxY-1){if(x<fl)fl=x;if(x>fr)fr=x}}
-    out.push({n:q.length,v:[c?sx/c:(minX+maxX)/2,minY,maxY,lx,ly,rx,ry,fl,fr]});
+    out.push({n:cells.length,v:[c?sx/c:(minX+maxX)/2,minY,maxY,lx,ly,rx,ry,fl,fr]});
   }
   return out.sort((a,b)=>b.n-a.n).slice(0,4).map(o=>o.v);
 }
@@ -175,8 +260,8 @@ function updateTracks(dets){
   for(const d of dets){
     let best=null,bd=10;
     for(const t of tracks){if(t.hit)continue;const dd=Math.abs(t.v[0]-d[0])+Math.abs((t.v[1]+t.v[2])/2-(d[1]+d[2])/2)*0.5;if(dd<bd){bd=dd;best=t}}
-    if(best){for(let k=0;k<9;k++)best.v[k]+=(d[k]-best.v[k])*0.4;best.hit=true;best.miss=0}
-    else tracks.push({v:d.slice(),hit:true,miss:0});
+    if(best){for(let k=0;k<9;k++)best.v[k]+=(d[k]-best.v[k])*0.4;best.hit=true;best.miss=0;best.age++}
+    else tracks.push({v:d.slice(),hit:true,miss:0,age:1});
   }
   for(const t of tracks)if(!t.hit)t.miss++;
   tracks=tracks.filter(t=>t.miss<=5);
@@ -186,47 +271,26 @@ function drawFigure(v){
   const h=maxY-minY+1,hh=Math.max(2,Math.round(h*0.18)),HW=Math.max(3,Math.round(hh*1.7)|1);
   const tH=Math.max(2,Math.round(HW*0.6)),torso=Math.max(2,Math.round(h*0.34));
   const yS=minY+hh,yH=Math.min(maxY-1,yS+torso),cells=new Map();
-  const set=(x,y,c)=>{if(x>=0&&x<COLS&&y>=0&&y<ROWS)cells.set(y*1000+x,c)};
-  const seg=(x0,y0,x1,y1)=>{
-    const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(dx),Math.abs(dy));if(!n)return;
-    const ang=Math.atan2(Math.abs(dy)*ch,Math.abs(dx)*cw)*57.3;
-    const c=ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/');
-    for(let i=1;i<=n;i++)set(Math.round(x0+dx*i/n),Math.round(y0+dy*i/n),c);
-  };
-  // head: a small box with a face
-  const x0=cxp-(HW>>1),x1=x0+HW-1;
-  for(let r=0;r<hh;r++){const y=minY+r;
-    if(r===0)for(let x=x0+1;x<x1;x++)set(x,y,'_');
-    else{set(x0,y,'(');set(x1,y,')');if(r===hh-1)for(let x=x0+1;x<x1;x++)set(x,y,'¯')}}
-  const ey=minY+Math.max(1,Math.floor(hh/2)),ex=Math.max(1,Math.round(HW*0.28));
-  set(x0+ex,ey,'^');set(x1-ex,ey,'^');if(ey+1<minY+hh-1)set(cxp,ey+1,'_');
-  // shoulders and torso
-  for(let x=cxp-tH;x<=cxp+tH;x++)set(x,yS,'_');
-  for(let y=yS+1;y<=yH;y++){set(cxp-tH,y,'|');set(cxp+tH,y,'|')}
-  for(let x=cxp-tH+1;x<cxp+tH;x++)set(x,yH,'_');
-  // arms follow the real hands, hang down otherwise
+  headBox(cells,cxp,minY,HW,hh);
+  segTo(cells,cxp-tH,yS,cxp+tH,yS);
+  segTo(cells,cxp-tH,yS,cxp-tH,yH);segTo(cells,cxp+tH,yS,cxp+tH,yH);segTo(cells,cxp-tH,yH,cxp+tH,yH);
   const hang=Math.min(yH,yS+Math.round(torso*0.9)),top1=minY+1;
   let hlx=cxp-tH-1,hly=hang,hrx=cxp+tH+1,hry=hang;
   if(cxp-lx>tH+1){hlx=lx;hly=Math.max(top1,ly)}
   if(rx-cxp>tH+1){hrx=rx;hry=Math.max(top1,ry)}
-  seg(cxp-tH,yS,hlx,hly);set(hlx,hly,'o');
-  seg(cxp+tH,yS,hrx,hry);set(hrx,hry,'o');
-  // legs
+  segTo(cells,cxp-tH,yS,hlx,hly);setC(cells,hlx,hly,'o');
+  segTo(cells,cxp+tH,yS,hrx,hry);setC(cells,hrx,hry,'o');
   const wide=fr-fl>=3,fL=wide?fl:cxp-2,fR=wide?fr:cxp+2;
-  seg(cxp-tH+1,yH,fL,maxY);set(fL,maxY,'o');
-  seg(cxp+tH-1,yH,fR,maxY);set(fR,maxY,'o');
-  for(const[k,c]of cells){
-    const x=k%1000,y=(k/1000)|0;
-    ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(ox+x*cw,y*ch,cw+0.5,ch+0.5);
-    put(ctx,x,y,c,'#8fe9ff',0.95);
-  }
+  segTo(cells,cxp-tH+1,yH,fL,maxY);setC(cells,fL,maxY,'o');
+  segTo(cells,cxp+tH-1,yH,fR,maxY);setC(cells,fR,maxY,'o');
+  flush(cells);
 }
 function drawPeople(){
-  if(!camOn||frames<20){tracks=[];return}
+  if(!camOn){tracks=[];poseTracks=[];return}
+  if(poseState==='ready'){for(const t of poseTracks)if(t.age>=3&&t.miss<=2)drawPose(t.pts);return}
+  if(frames<20){tracks=[];return}
   updateTracks(findPeople());
-  setFont(ctx,true);ctx.shadowColor='#8fe9ff';ctx.shadowBlur=ch*0.5;
-  for(const t of tracks)if(t.miss<=3)drawFigure(t.v);
-  ctx.shadowBlur=0;setFont(ctx,false);
+  for(const t of tracks)if(t.age>=6&&t.miss<=3)drawFigure(t.v);
 }
 
 function frame(ms){try{draw(ms)}catch(e){console.error(e)}requestAnimationFrame(frame)}
@@ -257,7 +321,7 @@ function draw(ms){
   for(const p of[[0,-2,'.'],[0,-1,'|'],[-2,0,'-'],[-1,0,'-'],[0,0,'*'],[1,0,'-'],[2,0,'-'],[0,1,'|'],[0,2,'.'],[-1,-1,'\\'],[1,-1,'/'],[-1,1,'/'],[1,1,'\\']])
     put(ctx,sx+p[0],sy+p[1],p[2],'#ffd24a',pl);
   ctx.shadowBlur=0;
-  try{processCam();drawPeople()}catch(e){console.error(e)}
+  try{detectPose(ms);processCam();drawPeople()}catch(e){console.error(e)}
   ctx.globalAlpha=1;
 }
 try{resize()}catch(e){console.error(e)}
