@@ -310,8 +310,8 @@ function draw(ms){
   // garland: slow blink, a gentle wave runs along the strand
   setFont(ctx,true);
   for(const g of garland){
-    const b=reduce?0.8:0.5+0.5*Math.sin(sec*1.0-g.ph),a=0.45+0.55*b;
-    if(b>0.75){ctx.shadowColor=g.col;ctx.shadowBlur=ch*1.1}
+    const w1=0.5+0.5*Math.sin(sec*3.2-g.ph),w2=0.5+0.5*Math.sin(sec*5.1+g.ph*2.3),b=reduce?0.8:Math.min(1,0.65*w1+0.45*w2*w2),a=0.12+0.88*b;
+    if(b>0.6){ctx.shadowColor=g.col;ctx.shadowBlur=ch*1.1}
     put(ctx,g.x,g.y,g.c,g.col,a);ctx.shadowBlur=0;
   }
   setFont(ctx,false);
