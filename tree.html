@@ -27,18 +27,19 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 const cv=document.getElementById('c'),ctx=cv.getContext('2d'),btn=document.getElementById('cam'),toastEl=document.getElementById('t');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const WORD='B&D2027',ROWS=56,BG='#070b14';
-const RAMP=['.,:;`\'','/\\|!ilI','(){}[]<>1tf','xzcvnuoa','%&8B@#$MW'];
+const RAMP=['.o,:\'','o*+~;','cnuvxzr','ARESTIMOC','HBWMEA#@&8'];
 const LIGHTS=['#fff1c2','#ff5a5f','#ffd24a','#5ec8ff','#ff8bd1'];
 const FAM='"DejaVu Sans Mono","JetBrains Mono",ui-monospace,Menlo,Consolas,monospace';
-let W,H,dpr,ch,cw,COLS,ox,cx,topY,botY,R,flakes=[],stars=[],layer,occ=new Set(),garland=[],last=0;
+let W,H,dpr,ch,cw,COLS,ox,cx,topY,botY,R,flakes=[],stars=[],layer,glow=null,occ=new Set(),garland=[],last=0;
 
 const hash=(a,b,c)=>{let h=(a*374761393+b*668265263+c*2147483647)|0;h=(h^(h>>>13))*1274126177|0;return((h^(h>>>16))>>>0)/4294967296};
 const clamp=v=>Math.max(0,Math.min(1,v));
 const setFont=(c,bold)=>{c.font=`${bold?'bold ':''}${ch*0.95}px ${FAM}`;c.textAlign='center';c.textBaseline='middle'};
 const put=(c,x,y,s,col,a)=>{c.globalAlpha=a;c.fillStyle=col;c.fillText(s,ox+(x+0.5)*cw,(y+0.5)*ch)};
 
-function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(2,Math.floor(u*3));return[k,u*3-k]}
-function half(y){const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*[0.42,0.7,1][k]*(0.28+0.72*v)+0.6}
+const NT=6,TB=[0.3,0.46,0.62,0.76,0.89,1];
+function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(NT-1,Math.floor(u*NT));return[k,u*NT-k]}
+function half(y){const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.5+0.5*Math.pow(v,0.9))+0.6}
 
 function build(){
   layer=document.createElement('canvas');layer.width=W*dpr;layer.height=H*dpr;
@@ -46,18 +47,27 @@ function build(){
   occ=new Set();
   // tree body: cone lighting from the front-left + shadow under each tier + drooping branch ribs
   for(let y=topY;y<=botY;y++){
-    const[k,v]=tier(y),hw=half(y)+(hash(y,1,5)-0.5)*1.6*(0.4+v);
-    for(let x=Math.round(cx-hw);x<=Math.round(cx+hw);x++){
-      const d=Math.max(-1,Math.min(1,(x-cx)/hw)),nz=Math.sqrt(1-d*d),hh=hash(x,y,1);
-      let lam=0.15+0.85*clamp(-0.45*d+0.8*nz);
-      if(k>0)lam*=1-clamp(1-v/0.3)*0.5;
-      lam*=0.78+0.3*(0.5+0.5*Math.sin(y*1.9+d*3));
-      if(v>0.8)lam+=0.1*(v-0.8)/0.2;
-      const L=clamp(lam+(hh-0.5)*0.12),g=RAMP[Math.min(4,Math.floor(L*5))];
-      put(t,x,y,g[Math.floor(hash(x,y,3)*g.length)],`hsl(${140-25*L+(hh-0.5)*14} ${50+15*L}% ${8+L*52}%)`,1);
+    const[k,v]=tier(y),h0=half(y);
+    const bq=y*0.4+k*0.37,q=bq-Math.floor(bq);            // position inside the current horizontal branch
+    const saw=(q-0.45)*2.0,amp=1.6*(0.3+v);               // branch tips droop: sawtooth silhouette
+    const hwL=h0+saw+(hash(y,1,5)-0.4)*amp,hwR=h0+saw+(hash(y,2,6)-0.4)*amp;
+    for(let x=Math.round(cx-hwL);x<=Math.round(cx+hwR);x++){
+      const hw=x<cx?hwL:hwR,d=Math.max(-1,Math.min(1,(x-cx)/hw)),nz=Math.sqrt(1-d*d),hh=hash(x,y,1);
+      let lam=0.14+0.86*clamp(-0.45*d+0.82*nz);
+      if(k>0)lam*=1-clamp(1-v/0.3)*0.55;                   // shadow of the tier above
+      const sh=q<0.35?0.7+0.3*(q/0.35):1-0.85*((q-0.35)/0.65); // each branch: lit top, dark underside
+      const frond=0.5+0.5*Math.sin(x*1.3+y*1.7+k*2.1);
+      lam*=(0.25+0.95*sh)*(0.7+0.4*frond);
+      if(v>0.8)lam+=0.12*(v-0.8)/0.2;
+      if(Math.abs(d)>0.85)lam*=0.78;
+      const L=clamp(lam+(hh-0.5)*0.14),g=RAMP[Math.min(4,Math.floor(L*5))];
+      const dust=k>0&&v<0.1&&Math.abs(d)>0.55&&hh>0.4&&q<0.4;
+      setFont(t,L>0.55);
+      put(t,x,y,dust?'*':g[Math.floor(hash(x,y,3)*g.length)],dust?'#e8f2ff':`hsl(${140-25*L+(hh-0.5)*14} ${50+18*L}% ${6+L*56}%)`,dust?0.85:1);
       occ.add(y*1000+x);
     }
   }
+  setFont(t,false);
   // trunk (cylinder shading)
   for(let r=1;r<=3;r++)for(let i=-2;i<=2;i++){
     const x=Math.round(cx)+i,L=0.75-0.3*(i+2)/4;
@@ -71,29 +81,49 @@ function build(){
   for(const[bx,w,c1,c2]of[[Math.round(cx)-9,6,'#d8343b','#ffd24a'],[Math.round(cx)+5,5,'#2f7fd1','#ff8bd1']])
     for(let r=0;r<3;r++)for(let i=0;i<w;i++){const rib=r===1||i===Math.floor(w/2);
       put(t,bx+i,botY+2+r,rib?'+':'#',rib?c2:c1,1);occ.add((botY+2+r)*1000+bx+i)}
-  // garland path: swags across the front, each reads B & D 2 0 2 7 left to right
-  garland=[];let n=0;
-  const total=5*6.2832;
+  // garland: horizontal blocks "B&D" and "2027" sit along swags; letters inside a block always touch
+  garland=[];
+  const BLOCKS=['B&D','2027'],used=new Set(),wire=[],total=5*6.2832;let bi=0;
   for(let sw=0;sw<5;sw++){
-    let idx=0,lx=null,ly=null,need=0;
+    let d=0,px=null,py=null,nextAt=3;
     for(let p=0;p<6.2832;p+=0.01){
       const phi=sw*6.2832+p,th=p-1.5708,s=phi/total;
-      const y=botY-0.5-s*(botY-topY)*0.93,hw=half(y);if(hw<0)continue;
-      const x=cx+hw*0.97*Math.sin(th);if(Math.cos(th)<=0.05)continue;
-      const gx=Math.round(x),gy=Math.round(y);
-      if(lx===null||Math.hypot(gx-lx,(gy-ly)*ch/cw)>=need){
-        garland.push({x:gx,y:gy,c:WORD[idx%7],col:LIGHTS[idx%5],ph:n*0.4});
-        need=(idx%7===2||idx%7===6)?5:1;idx++;n++;lx=gx;ly=gy;
-      }
+      const y=botY-0.5-s*(botY-topY)*0.93,hw=half(y);if(hw<0||Math.cos(th)<=0.05)continue;
+      const gx=cx+hw*0.97*Math.sin(th),gy=Math.round(y);
+      if(px!==null)d+=Math.hypot(gx-px,(y-py)*ch/cw);
+      px=gx;py=y;wire.push([Math.round(gx),gy,sw]);
+      if(d<nextAt)continue;
+      const word=BLOCKS[bi%2],len=word.length;
+      const lo=Math.ceil(cx-hw+1),hi=Math.floor(cx+hw-1);
+      if(hi-lo+1<len)continue;
+      const x0=Math.max(lo,Math.min(hi-len+1,Math.round(gx-len/2)));
+      let free=true;
+      for(let r=-1;r<=1&&free;r++)for(let i=-1;i<=len&&free;i++)if(used.has((gy+r)*1000+x0+i))free=false;
+      if(!free)continue;
+      for(let i=0;i<len;i++){used.add(gy*1000+x0+i);garland.push({x:x0+i,y:gy,c:word[i],col:LIGHTS[bi%5],ph:bi*1.4+i*0.3})}
+      bi++;nextAt=d+len+7;
     }
   }
+  // thin thread through the whole garland; cells under letters are cleared so the words read cleanly
+  for(const g of garland)t.clearRect(ox+g.x*cw,g.y*ch,cw,ch);
+  setFont(t,false);const seen=new Set();
+  for(let i=0;i<wire.length;i++){
+    const[x,y,sw]=wire[i],key=y*1000+x;if(seen.has(key)||used.has(key))continue;
+    let j=i+1;while(j<wire.length&&wire[j][2]===sw&&wire[j][0]===x&&wire[j][1]===y)j++;
+    let c='_';
+    if(j<wire.length&&wire[j][2]===sw){const dx=wire[j][0]-x,dy=wire[j][1]-y,ang=Math.atan2(Math.abs(dy)*ch,Math.abs(dx)*cw)*57.3;c=ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/')}
+    seen.add(key);t.clearRect(ox+x*cw,y*ch,cw,ch);put(t,x,y,c,'#e0bb62',0.8);
+  }
+  // soft green glow around the tree (built once)
+  glow=document.createElement('canvas');glow.width=layer.width;glow.height=layer.height;
+  const g2=glow.getContext('2d');g2.filter=`blur(${Math.max(2,ch*dpr*0.8)}px)`;g2.drawImage(layer,0,0);
 }
 
 function resize(){
   dpr=Math.min(devicePixelRatio||1,2);W=Math.max(1,cv.clientWidth||innerWidth);H=Math.max(1,cv.clientHeight||innerHeight);
   cv.width=W*dpr;cv.height=H*dpr;
   ch=H/ROWS;cw=ch*0.6;COLS=Math.floor(W/cw);ox=(W-COLS*cw)/2;
-  cx=COLS/2;topY=8;botY=ROWS-11;R=Math.min((botY-topY)*0.5,COLS*0.46);
+  cx=COLS/2;topY=8;botY=ROWS-11;R=Math.min((botY-topY)*0.8,COLS*0.49);
   stars=[];for(let i=0;i<COLS*ROWS*0.025;i++)stars.push([Math.floor(Math.random()*COLS),Math.floor(Math.random()*ROWS),Math.random()*6.28]);
   flakes=[];for(let i=0;i<Math.max(120,COLS*2);i++)flakes.push([Math.random()*COLS,Math.random()*ROWS,0.4+Math.random()*1.3,Math.random()*6.28]);
   build();resetCam();
@@ -306,7 +336,7 @@ function draw(ms){
     const fx=Math.round(f[0]),fy=Math.round(f[1]);if(occ.has(fy*1000+fx))continue;
     put(ctx,fx,fy,f[2]>1.1?'*':'.','#dfeaff',0.35+0.35*f[2]/1.7);
   }
-  ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=1;ctx.drawImage(layer,0,0);
+  ctx.setTransform(1,0,0,1,0,0);if(glow){ctx.globalAlpha=0.7;ctx.drawImage(glow,0,0)}ctx.globalAlpha=1;ctx.drawImage(layer,0,0);
   ctx.setTransform(dpr,0,0,dpr,0,0);
   // garland: slow blink, a gentle wave runs along the strand
   setFont(ctx,true);
