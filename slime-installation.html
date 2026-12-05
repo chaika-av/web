@@ -238,7 +238,7 @@ function tick(t) {
 // ?hydra=0 — выключить, ?cycle=60 — менять пресет каждые 60 с, ?audio=1 — реакция на микрофон,
 // ?hydralib=hydra-synth.js — взять библиотеку из локального файла (для работы без интернета)
 const HY = Q('hydra', 1), CYCLE = Q('cycle', 0), AUDIO = Q('audio', 0);
-const HLIB = qs.get('hydralib') || 'https://unpkg.com/hydra-synth';
+const HLIBS = qs.get('hydralib') ? [qs.get('hydralib')] : ['hydra-synth.js', 'https://unpkg.com/hydra-synth'];
 const PRESETS = [
   ['Чистая слизь',   `src(s0).out()`],
   ['Калейдоскоп',    `src(s0).kaleid(4).rotate(() => time * 0.05).out()`],
@@ -275,9 +275,13 @@ function initHydra() {
     } catch (e) { console.warn('Hydra не запустилась:', e); }
   };
   if (typeof Hydra !== 'undefined') return start();   // библиотека уже встроена в страницу
-  const sc = document.createElement('script'); sc.src = HLIB; sc.onload = start;
-  sc.onerror = () => console.warn('Hydra не загрузилась — показывается чистая слизь');
-  document.head.appendChild(sc);
+  const tryLoad = i => {
+    if (i >= HLIBS.length) { console.warn('Hydra не загрузилась — показывается чистая слизь'); return; }
+    const sc = document.createElement('script'); sc.src = HLIBS[i]; sc.onload = start;
+    sc.onerror = () => { sc.remove(); tryLoad(i + 1); };
+    document.head.appendChild(sc);
+  };
+  tryLoad(0);
 }
 function toggleHydra() {
   if (hydraOn) { hydraOn = false; hc.style.display = 'none'; } else initHydra();
