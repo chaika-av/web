@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Slime Installation</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; cursor: none; user-select: none; touch-action: none; }
+  canvas { display: block; width: 100vw; height: 100vh; touch-action: none; }
+  #hint { position: fixed; left: 16px; bottom: 16px; color: #8a8; font: 14px system-ui, sans-serif; transition: opacity 2s; white-space: pre; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">F — полный экран   R — сброс   C — камера вкл/выкл   V — показать детектор движения</div>
+<script>
+// ---------- параметры (можно менять через URL: ?n=500&rot=90&mirror=0&speed=1.5 ...) ----------
+const qs = new URLSearchParams(location.search), Q = (k, d) => qs.has(k) ? +qs.get(k) : d;
+const SIDE = Q('n', 400);                 // число агентов = n*n (400 -> 160 000)
+const ROT = Q('rot', 0) * Math.PI / 180;  // поворот камеры: 0 / 90 / 180 / 270
+const MIR = Q('mirror', 1);               // зеркалить камеру
+const SIMMAX = Q('w', 1080);              // макс. ширина симуляции в пикселях
+const PR = { speed: Q('speed', 1.2), turn: Q('turn', .35), sAng: Q('sang', .45), sDist: Q('sdist', 14),
+  decay: Q('decay', .965), diff: Q('diff', .35), dep: Q('dep', .5), gain: Q('gain', .8),
+  motion: Q('motion', .35), thr: Q('thr', .05), keep: Q('keep', .88), steps: Q('steps', 1), ps: Q('ps', 1.5), radius: Q('radius', 45) };
+
+// ---------- WebGL ----------
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias: false, alpha: false });
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+  document.body.style.color = '#fff'; document.body.textContent = 'Нужен WebGL2 с float-текстурами (обновите Chrome/драйвер).'; throw 0;
+}
+const HDR = '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n';
+function P(vs, fs) {
+  const mk = (t, s) => { const o = gl.createShader(t); gl.shaderSource(o, HDR + s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const c = {}; p.u = n => (n in c) ? c[n] : (c[n] = gl.getUniformLocation(p, n)); return p;
+}
+const VS = `out vec2 vUv; void main(){ vec2 p=vec2(float((gl_VertexID<<1)&2),float(gl_VertexID&2)); vUv=p; gl_Position=vec4(p*2.-1.,0.,1.); }`;
+
+const pAgent = P(VS, `
+in vec2 vUv; out vec4 o;
+uniform sampler2D uState, uTrail; uniform vec2 uSim; uniform float uSpeed,uTurn,uSAng,uSDist,uTime;
+float hash(vec2 p){ p=fract(p*vec2(123.34,456.21)); p+=dot(p,p+45.32); return fract(p.x*p.y); }
+float sense(vec2 p,float a){ return texture(uTrail, fract((p+vec2(cos(a),sin(a))*uSDist)/uSim)).r; }
+void main(){
+  vec4 s=texelFetch(uState,ivec2(gl_FragCoord.xy),0); vec2 p=s.xy; float a=s.z;
+  float fc=sense(p,a), fl=sense(p,a-uSAng), fr=sense(p,a+uSAng);
+  float r=hash(gl_FragCoord.xy+uTime);
+  if(fc>fl&&fc>fr){} else if(fl>fr) a-=uTurn; else if(fr>fl) a+=uTurn; else a+=(r-.5)*2.*uTurn;
+  p=mod(p+vec2(cos(a),sin(a))*uSpeed,uSim);
+  o=vec4(p,a,1.);
+}`);
+
+const pDiff = P(VS, `
+in vec2 vUv; out vec4 o;
+uniform sampler2D uTrail, uMotion; uniform vec2 uSim; uniform float uDecay,uDiff,uMotionAmt,uRadius;
+uniform vec3 uTouch[10]; uniform int uTouchN;
+void main(){
+  vec2 px=1./uSim; float s=0.;
+  for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++) s+=texture(uTrail,vUv+vec2(x,y)*px).r;
+  float c=texture(uTrail,vUv).r;
+  float v=mix(c,s/9.,uDiff)*uDecay;
+  vec2 pos=vUv*uSim;
+  for(int i=0;i<10;i++){ if(i>=uTouchN) break; v+=uTouch[i].z*smoothstep(uRadius,0.,distance(pos,uTouch[i].xy)); }
+  v+=texture(uMotion,vUv).r*uMotionAmt;
+  o=vec4(v,0.,0.,1.);
+}`);
+
+const pDep = P(`
+uniform sampler2D uState; uniform vec2 uSim; uniform int uW; uniform float uPS;
+void main(){
+  vec2 p=texelFetch(uState,ivec2(gl_VertexID%uW,gl_VertexID/uW),0).xy;
+  gl_Position=vec4(p/uSim*2.-1.,0.,1.); gl_PointSize=uPS;
+}`, `uniform float uDep; out vec4 o; void main(){ o=vec4(uDep,0.,0.,1.); }`);
+
+const pCam = P(VS, `
+in vec2 vUv; out vec4 o;
+uniform sampler2D uVid; uniform vec2 uCS,uVS; uniform float uA,uK,uScr,uMir;
+void main(){
+  vec2 p=vUv-.5; p.x*=uScr; if(uMir>.5) p.x=-p.x;
+  vec2 q=vec2(uCS.x*p.x-uCS.y*p.y, uCS.y*p.x+uCS.x*p.y);
+  vec2 uv=q/(vec2(uA,1.)*uK)+.5;
+  vec2 e=2./uVS; vec3 c=vec3(0.);
+  c+=texture(uVid,uv+vec2(e.x,e.y)).rgb; c+=texture(uVid,uv+vec2(-e.x,e.y)).rgb;
+  c+=texture(uVid,uv+vec2(e.x,-e.y)).rgb; c+=texture(uVid,uv+vec2(-e.x,-e.y)).rgb;
+  o=vec4(vec3(dot(c*.25,vec3(.299,.587,.114))),1.);
+}`);
+
+const pMot = P(VS, `
+in vec2 vUv; out vec4 o; uniform sampler2D uCur,uPrev,uOld; uniform float uThr,uKeep; uniform vec2 uPx;
+void main(){
+  float d=0.;
+  for(int y=-2;y<=2;y++) for(int x=-2;x<=2;x++){
+    vec2 u=vUv+vec2(x,y)*uPx*1.5;
+    d+=abs(texture(uCur,u).r-texture(uPrev,u).r);
+  }
+  d/=25.;                                   // усреднение: пятна вместо шума
+  float m=smoothstep(uThr*.5,uThr*2.5,d);
+  o=vec4(vec3(max(m,texture(uOld,vUv).r*uKeep)),1.); // память: след плавно гаснет
+}`);
+
+const pRen = P(VS, `
+in vec2 vUv; out vec4 o; uniform sampler2D uTrail,uMotion; uniform float uT,uGain,uShow;
+void main(){
+  float v=1.-exp(-max(texture(uTrail,vUv).r,0.)*uGain);
+  vec3 col=.5+.5*cos(6.28318*(v*.6+uT*.008+vec3(.55,.45,.35)));
+  col*=pow(v,.75)*1.25; col+=vec3(.9,.95,1.)*pow(v,4.)*.4;
+  col+=vec3(.5,0.,.5)*texture(uMotion,vUv).r*uShow;
+  o=vec4(col,1.);
+}`);
+
+// ---------- ресурсы ----------
+let owned = [], simW, simH, state, trail, camT, motT;
+function mk(w, h, ifmt, type, filter, wrap, data = null) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, gl.RGBA, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  const r = { t, f, w, h }; owned.push(r); return r;
+}
+const videoTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, videoTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+function setup() {
+  owned.forEach(r => { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.f); }); owned = [];
+  const dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = Math.round(innerWidth * dpr); cv.height = Math.round(innerHeight * dpr);
+  simW = Math.min(innerWidth, SIMMAX); simH = Math.round(simW * innerHeight / innerWidth);
+  const d = new Float32Array(SIDE * SIDE * 4);
+  for (let i = 0; i < SIDE * SIDE; i++) { d[i*4] = Math.random() * simW; d[i*4+1] = Math.random() * simH; d[i*4+2] = Math.random() * 6.2832; d[i*4+3] = 1; }
+  state = [mk(SIDE, SIDE, gl.RGBA32F, gl.FLOAT, gl.NEAREST, gl.CLAMP_TO_EDGE, d), mk(SIDE, SIDE, gl.RGBA32F, gl.FLOAT, gl.NEAREST, gl.CLAMP_TO_EDGE, d)];
+  trail = [0, 1].map(() => mk(simW, simH, gl.RGBA16F, gl.HALF_FLOAT, gl.LINEAR, gl.REPEAT));
+  const cw = 144, ch = Math.round(cw * simH / simW);
+  camT = [0, 1].map(() => mk(cw, ch, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR, gl.CLAMP_TO_EDGE));
+  motT = [0, 1].map(() => mk(cw, ch, gl.RGBA8, gl.UNSIGNED_BYTE, gl.LINEAR, gl.CLAMP_TO_EDGE));
+  s = 0; a = 0; ci = 0; mc = 0; camFrames = 0;
+}
+let s = 0, a = 0, ci = 0, mc = 0, camFrames = 0;
+
+function pass(prog, target, fn) {
+  gl.useProgram(prog); gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.f : null);
+  gl.viewport(0, 0, target ? target.w : cv.width, target ? target.h : cv.height);
+  fn(prog); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function tex(unit, t, p, name) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(p.u(name), unit); }
+
+// ---------- камера ----------
+const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+let camOn = false, lastVT = -1, showMotion = 0;
+async function startCam() {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, frameRate: 30 } });
+    await video.play(); camOn = true;
+  } catch (e) { camOn = false; console.warn('Камера недоступна:', e); }
+}
+function stopCam() { camOn = false; if (video.srcObject) video.srcObject.getTracks().forEach(t => t.stop()); video.srcObject = null; }
+
+// ---------- касания ----------
+const touches = new Map(); let lastInput = performance.now();
+const toSim = e => ({ x: e.clientX / innerWidth * simW, y: (1 - e.clientY / innerHeight) * simH });
+addEventListener('pointerdown', e => { touches.set(e.pointerId, toSim(e)); lastInput = performance.now(); });
+addEventListener('pointermove', e => { if (touches.has(e.pointerId)) { touches.set(e.pointerId, toSim(e)); lastInput = performance.now(); } });
+['pointerup', 'pointercancel'].forEach(n => addEventListener(n, e => touches.delete(e.pointerId)));
+addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- главный цикл ----------
+function tick(t) {
+  let motionAmt = 0;
+  if (camOn && video.readyState >= 2 && video.currentTime !== lastVT && video.videoWidth) {
+    lastVT = video.currentTime;
+    gl.bindTexture(gl.TEXTURE_2D, videoTex); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    const scr = simW / simH, hx = .5 * scr, hy = .5, c = Math.cos(ROT), sn = Math.sin(ROT);
+    const ex = Math.abs(c) * hx + Math.abs(sn) * hy, ey = Math.abs(sn) * hx + Math.abs(c) * hy;
+    const A = video.videoWidth / video.videoHeight, K = 2 * Math.max(ex / A, ey);
+    pass(pCam, camT[ci], p => { tex(0, videoTex, p, 'uVid'); gl.uniform2f(p.u('uCS'), c, sn);
+      gl.uniform1f(p.u('uA'), A); gl.uniform1f(p.u('uK'), K); gl.uniform1f(p.u('uScr'), scr); gl.uniform1f(p.u('uMir'), MIR);
+      gl.uniform2f(p.u('uVS'), video.videoWidth, video.videoHeight); });
+    pass(pMot, motT[mc ^ 1], p => { tex(0, camT[ci].t, p, 'uCur'); tex(1, camT[ci ^ 1].t, p, 'uPrev'); tex(2, motT[mc].t, p, 'uOld');
+      gl.uniform1f(p.u('uThr'), PR.thr); gl.uniform1f(p.u('uKeep'), PR.keep); gl.uniform2f(p.u('uPx'), 1 / motT[0].w, 1 / motT[0].h); });
+    ci ^= 1; mc ^= 1; camFrames++;
+  }
+  if (camOn && camFrames > 3) motionAmt = PR.motion; // карта движения плавная, поэтому применяем её каждый кадр
+
+  const arr = new Float32Array(30); let n = 0;
+  touches.forEach(v => { if (n < 10) { arr.set([v.x, v.y, 1.5], n * 3); n++; } });
+  if (t - lastInput > 30000 && n < 10) { // режим ожидания: «призрачный» палец
+    arr.set([simW * (.5 + .38 * Math.sin(t * .00023)), simH * (.5 + .38 * Math.sin(t * .00031 + 1)), 1.0], n * 3); n++;
+  }
+
+  for (let k = 0; k < PR.steps; k++) {
+    pass(pAgent, state[s ^ 1], p => { tex(0, state[s].t, p, 'uState'); tex(1, trail[a].t, p, 'uTrail');
+      gl.uniform2f(p.u('uSim'), simW, simH); gl.uniform1f(p.u('uSpeed'), PR.speed); gl.uniform1f(p.u('uTurn'), PR.turn);
+      gl.uniform1f(p.u('uSAng'), PR.sAng); gl.uniform1f(p.u('uSDist'), PR.sDist); gl.uniform1f(p.u('uTime'), (t * .001 + k) % 1000); });
+    s ^= 1;
+    pass(pDiff, trail[a ^ 1], p => { tex(0, trail[a].t, p, 'uTrail'); tex(1, motT[mc].t, p, 'uMotion');
+      gl.uniform2f(p.u('uSim'), simW, simH); gl.uniform1f(p.u('uDecay'), PR.decay); gl.uniform1f(p.u('uDiff'), PR.diff);
+      gl.uniform1f(p.u('uMotionAmt'), k === 0 ? motionAmt : 0); gl.uniform1f(p.u('uRadius'), PR.radius);
+      gl.uniform3fv(p.u('uTouch'), arr); gl.uniform1i(p.u('uTouchN'), k === 0 ? n : 0); });
+    gl.useProgram(pDep); gl.bindFramebuffer(gl.FRAMEBUFFER, trail[a ^ 1].f); gl.viewport(0, 0, simW, simH);
+    tex(0, state[s].t, pDep, 'uState'); gl.uniform2f(pDep.u('uSim'), simW, simH); gl.uniform1i(pDep.u('uW'), SIDE);
+    gl.uniform1f(pDep.u('uPS'), PR.ps); gl.uniform1f(pDep.u('uDep'), PR.dep);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.POINTS, 0, SIDE * SIDE); gl.disable(gl.BLEND);
+    a ^= 1;
+  }
+
+  pass(pRen, null, p => { tex(0, trail[a].t, p, 'uTrail'); tex(1, motT[mc].t, p, 'uMotion');
+    gl.uniform1f(p.u('uT'), t * .001); gl.uniform1f(p.u('uGain'), PR.gain); gl.uniform1f(p.u('uShow'), showMotion); });
+  requestAnimationFrame(tick);
+}
+
+// ---------- управление ----------
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'f') document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  if (k === 'r') setup();
+  if (k === 'c') camOn ? stopCam() : startCam();
+  if (k === 'v') showMotion = showMotion ? 0 : 1;
+});
+let rt; addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(setup, 300); });
+try { navigator.wakeLock && navigator.wakeLock.request('screen'); } catch (e) {}
+setTimeout(() => document.getElementById('hint').style.opacity = 0, 10000);
+
+setup(); startCam(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>
