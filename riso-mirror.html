@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Ризограф-зеркало</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#ecebe6;cursor:none;
+    touch-action:none;user-select:none;-webkit-user-select:none;overscroll-behavior:none}
+  canvas#gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+  #modes{position:fixed;left:4vw;right:4vw;bottom:4vw;display:flex;gap:2vw;opacity:0;pointer-events:none;
+    transition:opacity .6s ease;font:500 3vmin/1 "Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:-.01em}
+  body.ui #modes{opacity:1;pointer-events:auto}
+  #modes button{flex:1;height:10vmin;font:inherit;color:#1d1c1a;background:rgba(236,235,230,.88);
+    border:.3vmin solid #1d1c1a;border-radius:999px;cursor:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+  #modes button.on{background:#1d1c1a;color:#ecebe6}
+  #dbg{position:fixed;top:8px;left:8px;width:160px;display:none;border:1px solid #000;image-rendering:pixelated}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="dbg"></canvas>
+<div id="modes"><button>Коралл</button><button>Пятна</button><button>Хаос</button></div>
+<video id="vid" muted playsinline style="display:none"></video>
+
+<script>
+/* ============ НАСТРОЙКИ (крутить здесь) ============ */
+const CFG = {
+  SIM_H: 720,        // высота сетки симуляции (px). Меньше — крупнее узор и быстрее
+  STEPS: 10,         // шагов симуляции за кадр (скорость роста)
+  FADE: 0.010,       // насколько узор «вянет» там, где никого нет (0.004–0.015)
+  SEED: 0.0015,      // базовая плотность «семян» вокруг силуэта
+  VOICE_GAIN: 0.03,  // насколько голос усиливает рост
+  CAM_THR: 16,       // порог чувствительности камеры (разница яркости)
+  IDLE_SEC: 12,      // через сколько секунд без людей включается режим ожидания
+  BRUSH: 6,          // радиус пальца в клетках симуляции
+  MIRROR: true       // зеркальная камера
+};
+
+/* Режимы Пирсона (F, k) для трёх красок: голубая, розовая, жёлтая */
+const REGIMES = [
+  [[.0545,.062],[.0367,.0649],[.029,.057]],  // коралл · митоз · лабиринт
+  [[.025,.060],[.078,.061],[.030,.062]],     // пятна · червячки · солитоны
+  [[.029,.057],[.026,.051],[.062,.0609]]     // лабиринт · хаос · U-скейт
+];
+
+/* ============ WebGL ============ */
+const cv = document.getElementById('gl');
+const gl = cv.getContext('webgl2', {antialias:false, alpha:false});
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+  document.body.innerHTML = '<p style="font:20px sans-serif;padding:40px">Нужен браузер с WebGL2 (актуальный Chrome).</p>';
+  throw new Error('no webgl2');
+}
+const floatLinear = !!gl.getExtension('OES_texture_float_linear');
+
+const VS = `#version 300 es
+void main(){ vec2 p=vec2((gl_VertexID<<1)&2, gl_VertexID&2); gl_Position=vec4(p*2.0-1.0,0.,1.); }`;
+
+const HASH = `
+float hash(vec3 p){ p=fract(p*0.1031); p+=dot(p,p.yzx+33.33); return fract((p.x+p.y)*p.z); }`;
+
+const FS_SIM = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uS0,uS1,uS2,uPres;
+uniform vec2 uSize; uniform vec2 uFK[3]; uniform vec3 uSeedP;
+uniform float uFade,uTime,uSeed;
+uniform vec3 uPts[32]; uniform int uN;
+layout(location=0) out vec4 o0; layout(location=1) out vec4 o1; layout(location=2) out vec4 o2;
+const vec2 OFF[3]=vec2[3](vec2(0.0,0.0),vec2(0.006,-0.004),vec2(-0.004,0.007)); // «сдвиг» слоёв, как в ризографе
+${HASH}
+ivec2 SZ;
+vec2 T(sampler2D s, ivec2 c){ return texelFetch(s, clamp(c,ivec2(0),SZ-1),0).rg; }
+vec4 sim(sampler2D s, int i){
+  ivec2 c=ivec2(gl_FragCoord.xy);
+  vec2 v=T(s,c);
+  vec2 l=(T(s,c+ivec2(-1,-1))+T(s,c+ivec2(1,-1))+T(s,c+ivec2(-1,1))+T(s,c+ivec2(1,1)))*0.05
+        +(T(s,c+ivec2(0,-1))+T(s,c+ivec2(-1,0))+T(s,c+ivec2(1,0))+T(s,c+ivec2(0,1)))*0.2 - v;
+  float p=texture(uPres, gl_FragCoord.xy/uSize+OFF[i]).r;
+  float F=uFK[i].x, k=uFK[i].y+uFade*(1.0-p);
+  float r=v.x*v.y*v.y;
+  vec2 n=vec2(v.x+0.21*l.x-r+F*(1.0-v.x), v.y+0.105*l.y+r-(k+F)*v.y);
+  if(uSeed>0.5){
+    float h=hash(vec3(floor(gl_FragCoord.xy/3.0), uTime+float(i)*7.7));
+    if(h>1.0-uSeedP[i]*p) n=vec2(0.5,0.25);
+    for(int j=0;j<32;j++){ if(j>=uN) break;
+      vec3 q=uPts[j];
+      float rr=q.z*(0.7+0.6*hash(vec3(gl_FragCoord.xy*0.37,float(i)+uTime)));
+      if(distance(gl_FragCoord.xy,q.xy)<rr) n=vec2(0.5,0.25);
+    }
+  }
+  return vec4(clamp(n,0.0,1.0),0.0,1.0);
+}
+void main(){ SZ=ivec2(uSize); o0=sim(uS0,0); o1=sim(uS1,1); o2=sim(uS2,2); }`;
+
+const FS_DRAW = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uS0,uS1,uS2; uniform vec2 uRes;
+out vec4 o;
+float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*0.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float ink(sampler2D s, vec2 uv, float g){ return smoothstep(0.07,0.20,texture(s,uv).g+g); }
+void main(){
+  vec2 uv=gl_FragCoord.xy/uRes;
+  vec3 col=vec3(0.925,0.922,0.90);                               // бумага
+  float g0=(h12(gl_FragCoord.xy)-0.5)*0.07;
+  float g1=(h12(gl_FragCoord.xy+41.0)-0.5)*0.07;
+  float g2=(h12(gl_FragCoord.xy+97.0)-0.5)*0.07;
+  col*=mix(vec3(1.0),vec3(0.00,0.47,0.75),0.93*ink(uS0,uv+vec2(0.0015,0.0),g0));    // синий
+  col*=mix(vec3(1.0),vec3(1.00,0.28,0.66),0.90*ink(uS1,uv+vec2(-0.001,0.002),g1)); // флуо-розовый
+  col*=mix(vec3(1.0),vec3(1.00,0.89,0.00),0.95*ink(uS2,uv,g2));                    // жёлтый
+  col*=0.965+0.035*h12(gl_FragCoord.xy*1.7);                     // зерно бумаги
+  o=vec4(col,1.0);
+}`;
+
+function prog(fs){
+  const mk=(t,src)=>{const s=gl.createShader(t);gl.shaderSource(s,src);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(s));return s;};
+  const p=gl.createProgram();gl.attachShader(p,mk(gl.VERTEX_SHADER,VS));gl.attachShader(p,mk(gl.FRAGMENT_SHADER,fs));
+  gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))console.error(gl.getProgramInfoLog(p));
+  p.u=n=>gl.getUniformLocation(p,n);return p;
+}
+const pSim=prog(FS_SIM), pDraw=prog(FS_DRAW);
+gl.bindVertexArray(gl.createVertexArray());
+
+/* ============ состояние ============ */
+let W,H,PW,PH,fbos,cur=0,presTex,pres,bg,pr,u8,bgInit=false;
+const fk=REGIMES[0].map(a=>a.slice());     // текущие F,k (плавно меняются)
+let regime=0, lastReg=0;
+
+function build(){
+  const dpr=Math.min(devicePixelRatio||1,1.5);
+  cv.width=Math.round(innerWidth*dpr); cv.height=Math.round(innerHeight*dpr);
+  const asp=innerWidth/innerHeight;
+  H=CFG.SIM_H; W=Math.round(H*asp);
+  const init=new Float32Array(W*H*4); for(let i=0;i<W*H;i++){init[i*4]=1;init[i*4+3]=1;}
+  const lin=floatLinear?gl.LINEAR:gl.NEAREST;
+  fbos=[0,1].map(()=>{
+    const tx=[0,1,2].map(()=>{const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,W,H,0,gl.RGBA,gl.FLOAT,init);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,lin);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,lin);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);return t;});
+    const f=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+    tx.forEach((t,i)=>gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0+i,gl.TEXTURE_2D,t,0));
+    gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]);
+    return {f,tx};
+  });
+  // карта присутствия (из камеры), низкое разрешение
+  PH=160; PW=Math.max(8,Math.round(PH*asp));
+  pres=new Uint8Array(PW*PH); bg=new Float32Array(PW*PH); pr=new Float32Array(PW*PH); bgInit=false;
+  presTex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,presTex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,PW,PH,0,gl.RED,gl.UNSIGNED_BYTE,pres);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  const d=document.getElementById('dbg'); d.width=PW; d.height=PH; d.style.height=(160*PH/PW)+'px';
+  cx.canvas.width=PW; cx.canvas.height=PH;
+}
+const camCanvas=document.createElement('canvas');
+const cx=camCanvas.getContext('2d',{willReadFrequently:true});
+
+/* ============ камера → карта присутствия ============ */
+const vid=document.getElementById('vid'); let camOK=false, lvt=-1, pmean=0;
+navigator.mediaDevices?.getUserMedia({video:{width:640,height:480,facingMode:'user'}}).then(s=>{
+  vid.srcObject=s; vid.play(); camOK=true;
+}).catch(()=>console.warn('Камера недоступна — работает только касание и звук'));
+
+function camStep(){
+  if(!camOK||vid.readyState<2||vid.currentTime===lvt) return; lvt=vid.currentTime;
+  const vw=vid.videoWidth, vh=vid.videoHeight, ta=PW/PH; let sw=vw,sh=vh,sx=0,sy=0;
+  if(vw/vh>ta){sw=vh*ta;sx=(vw-sw)/2}else{sh=vw/ta;sy=(vh-sh)/2}
+  if(CFG.MIRROR) cx.setTransform(-1,0,0,1,PW,0); else cx.setTransform(1,0,0,1,0,0);
+  cx.drawImage(vid,sx,sy,sw,sh,0,0,PW,PH);
+  const d=cx.getImageData(0,0,PW,PH).data, n=PW*PH, T=CFG.CAM_THR; let fgc=0,sum=0;
+  for(let i=0;i<n;i++){
+    const l=d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11;
+    if(!bgInit){bg[i]=l;continue;}
+    const fg=Math.min(1,Math.max(0,(Math.abs(l-bg[i])-T)/T));
+    bg[i]+=(l-bg[i])*(fg>.5?.0007:.03);          // фон медленно «забывает» стоящего человека
+    pr[i]=Math.max(fg,pr[i]*.9); if(fg>.5)fgc++; sum+=pr[i];
+  }
+  if(!bgInit){bgInit=true;return;}
+  if(fgc>n*.6){bgInit=false;pr.fill(0);}          // резкая смена света — пересобрать фон
+  pmean=sum/n;
+  const dbg=document.getElementById('dbg'), dc=dbg.style.display==='block'?dbg.getContext('2d'):null;
+  const im=dc&&dc.createImageData(PW,PH);
+  for(let y=0;y<PH;y++)for(let x=0;x<PW;x++){
+    const v=Math.round(pr[y*PW+x]*255); pres[(PH-1-y)*PW+x]=v;
+    if(im){const j=(y*PW+x)*4;im.data[j]=im.data[j+1]=im.data[j+2]=v;im.data[j+3]=255;}
+  }
+  if(dc)dc.putImageData(im,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,presTex);
+  gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,PW,PH,gl.RED,gl.UNSIGNED_BYTE,pres);
+}
+
+/* ============ микрофон ============ */
+let an,td,fd,ac,lvl=0,avg=0,lastClap=0; const band=[0,0,0];
+navigator.mediaDevices?.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}}).then(s=>{
+  ac=new AudioContext(); const src=ac.createMediaStreamSource(s); an=ac.createAnalyser();
+  an.fftSize=512; an.smoothingTimeConstant=.6; src.connect(an);
+  td=new Uint8Array(an.fftSize); fd=new Uint8Array(an.frequencyBinCount);
+}).catch(()=>console.warn('Микрофон недоступен'));
+
+function audioStep(t){
+  if(!an) return;
+  an.getByteTimeDomainData(td); let s=0; for(const v of td){const x=(v-128)/128;s+=x*x;}
+  const rms=Math.sqrt(s/td.length); lvl+=(rms-lvl)*.4; avg+=(rms-avg)*.01;
+  if(rms>.15&&rms>avg*4&&t-lastClap>1.5){lastClap=t;nextRegime(t);}   // хлопок → другой режим
+  an.getByteFrequencyData(fd);
+  const rg=[[1,5],[5,17],[17,64]];                                      // низ / середина / верх
+  rg.forEach(([a,b],i)=>{let m=0;for(let k=a;k<b;k++)m+=fd[k];m=Math.min(1,m/(b-a)/255*2.2);band[i]+=(m-band[i])*.3;});
+}
+const btns=[...document.querySelectorAll('#modes button')];
+function setRegime(i,t){regime=i;lastReg=t;btns.forEach((b,k)=>b.classList.toggle('on',k===i));}
+function nextRegime(t){setRegime((regime+1)%REGIMES.length,t);}
+setRegime(0,0);
+btns.forEach((b,i)=>b.addEventListener('pointerdown',()=>{const t=performance.now()/1000;setRegime(i,t);uiLast=t;}));
+
+/* ============ касания ============ */
+const ptr=new Map(); let pts=[], lastTouch=-1e3;
+function simPos(e){return {x:e.clientX/innerWidth*W, y:(1-e.clientY/innerHeight)*H};}
+addEventListener('pointerdown',e=>{
+  uiLast=performance.now()/1000;
+  if(e.target.closest&&e.target.closest('#modes'))return;
+  const p=simPos(e); ptr.set(e.pointerId,{x:p.x,y:p.y,px:p.x,py:p.y});
+  if(ac&&ac.state==='suspended')ac.resume();
+  if(!document.fullscreenElement&&document.documentElement.requestFullscreen)document.documentElement.requestFullscreen().catch(()=>{});
+});
+addEventListener('pointermove',e=>{const q=ptr.get(e.pointerId);if(q){const p=simPos(e);q.x=p.x;q.y=p.y;}});
+addEventListener('pointerup',()=>{uiLast=performance.now()/1000;});
+['pointerup','pointercancel','pointerleave'].forEach(n=>addEventListener(n,e=>ptr.delete(e.pointerId)));
+addEventListener('contextmenu',e=>e.preventDefault());
+addEventListener('keydown',e=>{
+  if(e.key==='r'||e.key==='R')build();
+  if(e.key===' ')nextRegime(performance.now()/1000);
+  if(e.key==='c'||e.key==='C'){const d=document.getElementById('dbg');d.style.display=d.style.display==='block'?'none':'block';}
+  if(e.key==='f'||e.key==='F')document.documentElement.requestFullscreen?.();
+});
+let rz; addEventListener('resize',()=>{clearTimeout(rz);rz=setTimeout(build,300);});
+navigator.wakeLock?.request('screen').catch(()=>{});
+
+/* ============ главный цикл ============ */
+let lastAct=-100, wasIdle=true, fadeScale=1, frameN=0, uiLast=-100, uiOn=false;
+function frame(ms){
+  requestAnimationFrame(frame);
+  const t=ms/1000; frameN++;
+  camStep(); audioStep(t);
+  if(ptr.size)uiLast=t;
+  const ui=t-uiLast<6;                               // кнопки видны 6 с после последнего касания
+  if(ui!==uiOn){document.body.classList.toggle('ui',ui);uiOn=ui;}
+
+  // точки засева: пальцы, голос, «бродяги» в режиме ожидания
+  pts=[]; const R=CFG.BRUSH;
+  ptr.forEach(q=>{
+    const dx=q.x-q.px, dy=q.y-q.py, n=Math.min(10,Math.ceil(Math.hypot(dx,dy)/(R*.8)));
+    for(let i=1;i<=n;i++)pts.push([q.px+dx*i/n, q.py+dy*i/n, R]);
+    if(!n)pts.push([q.x,q.y,R]);
+    q.px=q.x;q.py=q.y; lastTouch=t;
+  });
+  if(lvl>.07){const k=Math.min(3,Math.floor(lvl*18));for(let i=0;i<k;i++)pts.push([Math.random()*W,Math.random()*H,4+Math.random()*7]);}
+  if(pmean>.015||ptr.size||lvl>.08)lastAct=t;
+  const idle=t-lastAct>CFG.IDLE_SEC;
+  if(idle&&frameN%5===0){
+    pts.push([W*(.5+.38*Math.sin(t*.13)),H*(.5+.42*Math.sin(t*.17+1)),5]);
+    pts.push([W*(.5+.40*Math.sin(t*.11+2)),H*(.5+.40*Math.cos(t*.19)),5]);
+  }
+  if(!idle&&wasIdle)nextRegime(t);                    // новый зритель — новый режим
+  if(idle&&t-lastReg>30)nextRegime(t);
+  wasIdle=idle;
+  fadeScale+=((idle?.35:1)-fadeScale)*.02;
+  pts=pts.slice(0,32);
+
+  // плавный переход параметров к текущему режиму
+  const tg=REGIMES[regime]; for(let i=0;i<3;i++)for(let j=0;j<2;j++)fk[i][j]+=(tg[i][j]-fk[i][j])*.012;
+
+  // симуляция
+  gl.useProgram(pSim); gl.viewport(0,0,W,H);
+  gl.uniform2f(pSim.u('uSize'),W,H);
+  gl.uniform2fv(pSim.u('uFK'),new Float32Array(fk.flat()));
+  gl.uniform3f(pSim.u('uSeedP'),...[0,1,2].map(i=>CFG.SEED+band[i]*CFG.VOICE_GAIN));
+  gl.uniform1f(pSim.u('uFade'),CFG.FADE*fadeScale);
+  gl.uniform1f(pSim.u('uTime'),t%100);
+  const pa=new Float32Array(96); pts.forEach((p,i)=>pa.set(p,i*3));
+  gl.uniform3fv(pSim.u('uPts'),pa); gl.uniform1i(pSim.u('uN'),pts.length);
+  ['uS0','uS1','uS2','uPres'].forEach((n,i)=>gl.uniform1i(pSim.u(n),i));
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D,presTex);
+  for(let s=0;s<CFG.STEPS;s++){
+    const src=fbos[cur], dst=fbos[1-cur];
+    for(let i=0;i<3;i++){gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,src.tx[i]);}
+    gl.bindFramebuffer(gl.FRAMEBUFFER,dst.f);
+    gl.uniform1f(pSim.u('uSeed'),s===0?1:0);
+    gl.drawArrays(gl.TRIANGLES,0,3); cur=1-cur;
+  }
+
+  // отрисовка «печати»
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,cv.width,cv.height);
+  gl.useProgram(pDraw); gl.uniform2f(pDraw.u('uRes'),cv.width,cv.height);
+  ['uS0','uS1','uS2'].forEach((n,i)=>{gl.uniform1i(pDraw.u(n),i);gl.activeTexture(gl.TEXTURE0+i);gl.bindTexture(gl.TEXTURE_2D,fbos[cur].tx[i]);});
+  gl.drawArrays(gl.TRIANGLES,0,3);
+}
+build(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
