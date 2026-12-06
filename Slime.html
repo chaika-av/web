@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Slime</title>
+<style>
+  :root { color-scheme: dark; --bg:#02060a; --fg:#9fe9d8; }
+  html, body { margin:0; height:100%; background:var(--bg); overflow:hidden; }
+  canvas { position:fixed; inset:0; width:100%; height:100%; touch-action:none; display:block; }
+  #hint { position:fixed; left:0; right:0; bottom:calc(10% + env(safe-area-inset-bottom, 0px)); text-align:center;
+    font:300 18px/1.4 system-ui, sans-serif; letter-spacing:.2em; text-transform:uppercase; color:var(--fg);
+    opacity:.7; pointer-events:none; transition:opacity 1s; animation:pulse 2.4s ease-in-out infinite; }
+  #hint.off { opacity:0; animation:none; }
+  @keyframes pulse { 50% { opacity:.25; } }
+  #sw { position:fixed; left:50%; transform:translateX(-50%); bottom:calc(20px + env(safe-area-inset-bottom, 0px));
+    display:flex; gap:4px; padding:4px; border-radius:999px; background:rgba(10,30,34,.7); border:1px solid rgba(159,233,216,.25); backdrop-filter:blur(8px); }
+  #sw button { font:500 14px system-ui, sans-serif; color:var(--fg); background:none; border:0; padding:10px 20px; border-radius:999px; opacity:.6; }
+  #sw button.on { background:rgba(159,233,216,.2); opacity:1; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Коснитесь экрана</div>
+<div id="sw"><button data-mode="touch" class="on">Касание</button><button data-mode="cam">Камера</button></div>
+<script>
+(function () {
+  var cv = document.getElementById('c');
+  var hint = document.getElementById('hint');
+  var W, H, ctx, img, px, t, t2;
+  var MAXA = 40000, ax, ay, aa, count = 0, head = 0;
+  var SA = 0.6, SD = 9, TURN = 0.45, SPEED = 1.1, DEP = 0.22, DECAY = 0.965, DIFF = 0.35;
+  var ptrs = {};
+  var mode = 'touch', vid = null, sc = document.createElement('canvas'), sctx = sc.getContext('2d', { willReadFrequently: true });
+  var camOn = false, prev = null, stream = null;
+
+  function setHint(txt) { hint.textContent = txt; hint.classList.remove('off'); }
+  function startCam() {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setHint('Камера недоступна'); setMode('touch', true); return; }
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } }, audio: false })
+      .then(function (s) {
+        if (mode !== 'cam') { s.getTracks().forEach(function (k) { k.stop(); }); return; }
+        stream = s; vid = document.createElement('video');
+        vid.setAttribute('playsinline', ''); vid.muted = true; vid.srcObject = s; vid.play();
+        prev = null; camOn = true;
+      })
+      .catch(function () { setMode('touch', true); setHint('Нет доступа к камере'); });
+  }
+  function stopCam() {
+    camOn = false; prev = null;
+    if (stream) stream.getTracks().forEach(function (k) { k.stop(); });
+    stream = null; vid = null;
+  }
+  function setMode(m, keepHint) {
+    if (m === mode && !keepHint) return;
+    mode = m; ptrs = {};
+    document.querySelectorAll('#sw button').forEach(function (b) { b.classList.toggle('on', b.dataset.mode === m); });
+    if (m === 'cam') { setHint('Двигайтесь перед камерой'); startCam(); }
+    else { stopCam(); setHint('Коснитесь экрана'); }
+  }
+  document.querySelectorAll('#sw button').forEach(function (b) {
+    b.addEventListener('click', function () { setMode(b.dataset.mode); });
+  });
+
+  // Движение людей: разность соседних кадров камеры -> точки, откуда растёт слизевик
+  function camStep() {
+    if (!camOn || !vid || !vid.videoWidth) return;
+    var CW = 48, CH = Math.max(8, Math.round(CW * H / W));
+    if (sc.width !== CW || sc.height !== CH) { sc.width = CW; sc.height = CH; prev = null; }
+    var vw = vid.videoWidth, vh = vid.videoHeight, sa = W / H, sx = 0, sy = 0, sw = vw, sh = vh;
+    if (vw / vh > sa) { sw = vh * sa; sx = (vw - sw) / 2; } else { sh = vw / sa; sy = (vh - sh) / 2; }
+    sctx.save(); sctx.scale(-1, 1); sctx.drawImage(vid, sx, sy, sw, sh, -CW, 0, CW, CH); sctx.restore();
+    var d = sctx.getImageData(0, 0, CW, CH).data, cur = new Uint8Array(CW * CH);
+    for (var i = 0; i < cur.length; i++) cur[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
+    if (prev) {
+      var spawned = 0, kx = W / CW, ky = H / CH;
+      for (var j = 0; j < cur.length && spawned < 1500; j++) {
+        var df = cur[j] - prev[j];
+        if ((df > 28 || df < -28)) {
+          var cx = (j % CW + 0.5) * kx, cy = (((j / CW) | 0) + 0.5) * ky;
+          spawn(cx, cy, 8); food(cx, cy); spawned += 8;
+          hint.classList.add('off');
+        }
+      }
+    }
+    prev = cur;
+  }
+
+  // палитра: тёмный -> бирюзовый -> жёлто-белый
+  var lut = new Uint32Array(256);
+  for (var i = 0; i < 256; i++) {
+    var v = i / 255, r, g, b;
+    if (v < 0.5) { var k = v / 0.5; r = 2 + 10 * k; g = 6 + 150 * k; b = 10 + 140 * k; }
+    else { var k2 = (v - 0.5) / 0.5; r = 12 + 243 * k2; g = 156 + 95 * k2; b = 150 + 40 * k2; }
+    lut[i] = (255 << 24) | (b << 16) | (g << 8) | r;
+  }
+
+  function init() {
+    W = 240;
+    H = Math.max(120, Math.round(W * innerHeight / innerWidth));
+    cv.width = W; cv.height = H;
+    ctx = cv.getContext('2d');
+    img = ctx.createImageData(W, H);
+    px = new Uint32Array(img.data.buffer);
+    t = new Float32Array(W * H); t2 = new Float32Array(W * H);
+    ax = new Float32Array(MAXA); ay = new Float32Array(MAXA); aa = new Float32Array(MAXA);
+    count = 0; head = 0;
+  }
+
+  function spawn(cx, cy, n) {
+    for (var i = 0; i < n; i++) {
+      var j = head; head = (head + 1) % MAXA; if (count < MAXA) count++;
+      var ang = Math.random() * 6.2832, d = Math.random() * 4;
+      ax[j] = cx + Math.cos(ang) * d; ay[j] = cy + Math.sin(ang) * d;
+      aa[j] = ang;
+    }
+  }
+
+  function food(cx, cy) {
+    var R = 3;
+    for (var y = -R; y <= R; y++) for (var x = -R; x <= R; x++) {
+      var X = (cx + x) | 0, Y = (cy + y) | 0;
+      if (X >= 0 && X < W && Y >= 0 && Y < H) t[Y * W + X] += 1.2;
+    }
+  }
+
+  function sense(x, y, a) {
+    var sx = (x + Math.cos(a) * SD) | 0, sy = (y + Math.sin(a) * SD) | 0;
+    if (sx < 0 || sy < 0 || sx >= W || sy >= H) return -1;
+    return t[sy * W + sx];
+  }
+
+  function step() {
+    if (mode === 'cam') camStep();
+    for (var id in ptrs) {
+      var p = ptrs[id];
+      spawn(p.x, p.y, 350);
+      food(p.x, p.y);
+    }
+    for (var i = 0; i < count; i++) {
+      var x = ax[i], y = ay[i], a = aa[i];
+      var f = sense(x, y, a), l = sense(x, y, a - SA), r = sense(x, y, a + SA);
+      if (f > l && f > r) { /* прямо */ }
+      else if (f < l && f < r) a += (Math.random() - 0.5) * 2 * TURN;
+      else if (l > r) a -= TURN * Math.random();
+      else if (r > l) a += TURN * Math.random();
+      x += Math.cos(a) * SPEED; y += Math.sin(a) * SPEED;
+      if (x < 0 || x >= W - 1 || y < 0 || y >= H - 1) {
+        x = Math.min(W - 1.01, Math.max(0, x)); y = Math.min(H - 1.01, Math.max(0, y));
+        a = Math.random() * 6.2832;
+      }
+      ax[i] = x; ay[i] = y; aa[i] = a;
+      t[((y | 0) * W) + (x | 0)] += DEP;
+    }
+    // размытие + затухание
+    for (var yy = 0; yy < H; yy++) {
+      var y0 = (yy > 0 ? yy - 1 : yy) * W, y1 = yy * W, y2 = (yy < H - 1 ? yy + 1 : yy) * W;
+      for (var xx = 0; xx < W; xx++) {
+        var xl = xx > 0 ? xx - 1 : xx, xr = xx < W - 1 ? xx + 1 : xx;
+        var s = t[y0 + xl] + t[y0 + xx] + t[y0 + xr] + t[y1 + xl] + t[y1 + xx] + t[y1 + xr] +
+                t[y2 + xl] + t[y2 + xx] + t[y2 + xr];
+        var o = t[y1 + xx];
+        t2[y1 + xx] = (o + (s / 9 - o) * DIFF) * DECAY;
+      }
+    }
+    var tmp = t; t = t2; t2 = tmp;
+  }
+
+  function draw() {
+    for (var i = 0, n = W * H; i < n; i++) {
+      var v = t[i] * 255; px[i] = lut[v > 255 ? 255 : v | 0];
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function loop() { step(); draw(); requestAnimationFrame(loop); }
+
+  function pos(e) {
+    var r = cv.getBoundingClientRect();
+    return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+  }
+  cv.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) {}
+    if (mode !== 'touch') return;
+    ptrs[e.pointerId] = pos(e); hint.classList.add('off');
+  });
+  cv.addEventListener('pointermove', function (e) { if (ptrs[e.pointerId]) ptrs[e.pointerId] = pos(e); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(function (n) {
+    cv.addEventListener(n, function (e) { delete ptrs[e.pointerId]; });
+  });
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+  var rt; addEventListener('resize', function () { clearTimeout(rt); rt = setTimeout(init, 200); });
+
+  init(); loop();
+})();
+</script>
+</body>
+</html>
