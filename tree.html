@@ -40,29 +40,29 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .wh{position:absolute;left:0;top:50%;width:0;height:0;transition:transform .6s cubic-bezier(.2,.8,.2,1)}
 #timer .sp{position:absolute;left:0;top:0;height:1.5em;margin-top:-.75em;white-space:nowrap;transform-origin:0 50%;transition:opacity .6s}
 #timer .cC .lab{position:absolute;left:15.6em;top:50%;transform:translateY(-50%)}
-#tbtn{position:fixed;left:62px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:10;width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(7,11,20,.6);color:#9aa8c7;display:grid;place-items:center;cursor:pointer;padding:0}
-#tbtn.on{color:#19ff3d;border-color:#19ff3d}
-#tbtn:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-#mode{position:fixed;z-index:10;left:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(7,11,20,.6);color:#9aa8c7;display:grid;place-items:center;cursor:pointer;padding:0}
-#mode.on{color:#ffd24a;border-color:#ffd24a}
-#mode:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#bar{position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:10;display:flex;gap:8px}
+#bar button{width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(7,11,20,.6);color:#9aa8c7;display:grid;place-items:center;cursor:pointer;padding:0}
+#bar button.on{color:#ffd24a;border-color:#ffd24a}
+#bar #tbtn.on{color:#19ff3d;border-color:#19ff3d}
+#bar button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #t{position:fixed;left:12px;right:12px;bottom:calc(68px + env(safe-area-inset-bottom,0px));text-align:center;font:13px/1.4 system-ui,sans-serif;color:#c9d6f5;opacity:0;transition:opacity .3s;pointer-events:none}
 #t.show{opacity:1}
 </style>
 </head>
 <body>
 <canvas id="c" aria-label="Ёлка из символов с гирляндой B &amp; D 2027 и силуэтами людей из камеры"></canvas>
-<button id="mode" class="on" type="button" aria-pressed="true" aria-label="Режим: стальная конструкция" title="Режим: ёлка / конструкция">
-<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 19M12 3l7 16M12 3v16"/><ellipse cx="12" cy="19" rx="8" ry="2.2"/></svg>
-</button>
 <div id="timer" role="timer" aria-label="Таймер до Нового года">
 <div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3"></div><div class="ln l4"></div></div>
 <div class="sB"></div>
 <div class="sC"></div>
 </div>
-<button id="tbtn" class="on" type="button" aria-pressed="true" aria-label="Таймер до Нового года" title="Таймер: показать / скрыть">
-<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 8.5V13l3 2M9.5 2.5h5"/></svg>
-</button>
+<div id="bar">
+<button type="button" class="on" data-v="0" aria-pressed="true" aria-label="Арт-конструкция" title="Арт-конструкция"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 19M12 3l7 16M12 3v16"/><ellipse cx="12" cy="19" rx="8" ry="2.2"/></svg></button>
+<button type="button" data-v="1" aria-pressed="false" aria-label="Зелёная ёлка: таймер" title="Зелёная ёлка: таймер"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 11h3l-4 6h5v3h2v-3h5l-4-6h3z"/><circle cx="18" cy="17" r="3.4"/><path d="M18 15.3V17l1.2.9"/></svg></button>
+<button type="button" data-v="2" aria-pressed="false" aria-label="Зелёная ёлка: дисциплины, прокрутка" title="Зелёная ёлка: дисциплины, прокрутка"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 11h3l-4 6h5v3h2v-3h5l-4-6h3z"/><path d="M19 21V12m-2.4 2.4L19 12l2.4 2.4"/></svg></button>
+<button type="button" data-v="3" aria-pressed="false" aria-label="Зелёная ёлка: все дисциплины сразу" title="Зелёная ёлка: все дисциплины сразу"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 20h14z"/><path d="M9.5 12h5M8 15.5h8M7 18.5h10"/></svg></button>
+<button type="button" id="tbtn" class="on" aria-pressed="true" aria-label="Таймер до Нового года" title="Слой-таймер: стили / выключить"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 8.5V13l3 2M9.5 2.5h5"/></svg></button>
+</div>
 <div id="t" role="status"></div>
 <script>
 (()=>{
@@ -84,6 +84,250 @@ function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(NT-1,Math.floor(u*NT));
 function half(y){if(mode===1){if(y<apexY||y>ringY-1)return -1;return ringRx*(y-apexY)/(ringY-apexY)+0.3}
   const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.5+0.5*Math.pow(v,0.9))+0.6}
 
+const DISC=[...new Set(`2D-анимация
+3Д-технологии
+3D моделирование одежды в программе «CLO 3D design»
+3D-анимация для игр
+Актерское мастерство
+Английский для продюсеров
+Антикризисные коммуникации
+Арт-дирекшн и визуальный менеджмент в медиапространстве
+Арт-дирекшн: теория и практика
+Арт-лидерство и кураторство (продюсирование в искусстве)
+Архитектоника костюмных форм
+Архитектура цифровых решений
+Базы данных
+Безопасность жизнедеятельности
+Бизнес-английский
+Бизнес-практика
+Бренд-менеджмент
+Введение в креативную экономику
+Введение в профессию
+Введение в Digital
+Видео- и фотопродюсирование
+Видеографика
+Видеоигровая грамотность
+Визуальные исследования
+Визуальный сторителлинг
+Встреча с руководителем профиля
+Выездное занятие
+Выполнение проекта в материале
+Выполнение художественно-конструкторских проектов в материале. Визуальный сторитейлинг
+Выполнение художественно-конструкторских проектов в материале. Дизайн в цифровой среде
+Высшая математика
+Гейм-дизайн
+География
+Гуманитарные исследования культуры
+Декорирование интерьера
+Деловые коммуникации
+Дизайн в цифровой среде
+Дизайн интерфейсов
+Дизайн настольных игр
+Дизайн-проектирование. Иллюстрация
+Дизайнерское проектирование
+Дипломное консультирование
+Живопись с основами цветоведения
+Запуск и управление медиастартапом
+Защита концепции дипломной работы
+Игровой баланс
+Изнанка продюсирования
+Иллюстрация
+Индивидуальные траектории профессионального развития
+Инженерное оборудование зданий
+Инновационные материалы и методы обработки
+Иностранный язык
+Иностранный язык в профессиональной деятельности
+Интеллектуальные системы и технологии
+Информатика
+Информационное обеспечение в профессиональной деятельности
+Информационное право
+Информационные технологии в медиа
+Информационные технологии в профессиональной деятельности
+Искусство запечатления образов
+История
+История графического дизайна
+История и теория искусств и дизайна
+История изобразительного искусства
+История искусства
+История мировой анимации
+История России
+История современного искусства
+Каллиграфия
+Каллиграфия и леттеринг
+Колористика
+Коммерческие основы гейм-дизайна
+Компьютерная графика
+Компьютерное проектирование
+Компьютерные технологии
+Компьютерные технологии (Figma)
+Компьютерные технологии в графическом дизайне
+Компьютерные технологии в дизайне костюма
+Конструирование костюма
+Консультация по написанию статьи
+Контекстная реклама
+Контент-продюсирование
+Концептуальное мышление
+Копирайтинг
+Костюмографика
+Креатив и сторителлинг. Индустрия компьютерной графики и визуальных эффектов
+Креатив и сторителлинг. Индустрия событий
+Креативное мышление
+Леттеринг
+Лидерство и эффективное управление командами
+Литература
+Макетирование
+Макетирование костюма
+Макетирование многостраничных изданий
+Маркетинг проекта
+Маркетинг. Музыкальная индустрия. Дистрибьюция
+Маркетинговые исследования
+Мастерство иллюстрации
+Математика
+Материаловедение
+Медиакоммуникационные исследования
+Методология и инструментарий в проектном мышлении
+Методология научных исследований
+Мировая художественная культура
+Моделирование костюма
+Мультимедиа
+Муляжный метод моделирования
+Навыки публичных выступлений
+Нарративный дизайн
+Наследие и культурный код. Индустрия событий
+Наследие и культурный код. Музыкальная индустрия
+Натурный рисунок. Графические техники
+Нейросети
+Новые медиа
+Обществознание
+Основы аналитики и исследований
+Основы аналитики и исследований, и бренд-стратегии
+Основы безопасности и защиты Родины
+Основы брендинга
+Основы дизайна
+Основы дизайнерского проектирования
+Основы информационных технологий
+Основы композиции
+Основы конструкторско-технологического обеспечения. Каллиграфия и леттеринг
+Основы конструкторско-технологического обеспечения. Технологии создания анимации и видеоконтента
+Основы маркетинга
+Основы поисковой оптимизации
+Основы поисковой оптимизации и контекстная реклама
+Основы продюсирования
+Основы психологии и педагогики
+Основы российской государственности
+Основы творческого проектирования
+Основы типографики
+Печатная графика
+Подкастинг как инструмент продвижения и способ монетизации мультимедиа проектов
+Право. Музыкальная индустрия
+Правоведение
+Превизуализация с помощью ИИ
+Предметный дизайн
+Презентация проекта
+Программирование на языке Python
+Продвижение игровых проектов
+Продюсирование высоких технологий
+Продюсирование. Индустрия компьютерной графики и визуальных эффектов
+Продюсирование. Индустрия событий
+Продюсирование. Музыкальная индустрия
+Проектирование
+Проектирование в графическом дизайне
+Проектирование костюма
+Проектирование моушен-контента (музейный контент)
+Проектирование моушен-контента (основы мэппинга)
+Проектная графика
+Пропедевтика
+Психология
+Психология и педагогика
+Разработка клиент-серверных приложений
+Разработка мобильных приложений
+Редакторская работа с текстом
+Режиссура
+Рисунок с основами перспективы
+Рисунок. Форма. Пространство. Перспектива
+Русский язык
+Русский язык и культура речи
+Скетчинг
+Современный анимационный фильм
+Создание и ведение бизнеса в креативной индустрии
+Создание ИИ контента
+Создание личного бренда
+Спец.рисунок
+Спецкурс
+Стартап-проектов и маркетинг продвижения на рынок
+Строительное черчение
+Студийный пайплайн
+Теория и практика визуальной подачи фэшн-историй
+Теория и практика монтажа
+Теория информационных процессов и систем
+Теория менеджмента
+Техники продаж
+Технологии и инновации. Индустрия компьютерной графики и визуальных эффектов
+Технологии и инновации. Индустрия событий
+Технологии и инновации. Музыкальная индустрия
+Технологии проектирования коммуникационной кампании
+Технология полиграфии
+Технология создания анимации и видеоконтента (особенности создания видеоконтента для различных форматов мероприятий)
+Технология создания анимации и видеоконтента (After Effects)
+Технология создания анимации и видеоконтента (Cinema 4D)
+Технология создания анимации и видеоконтента (Houdini)
+Типология айдентики
+Упаковка
+Управление проектами
+Управление человеческими ресурсами
+Управление IT-проектом
+Физическая культура
+Физическая культура и спорт
+Фотография
+Фотография в интерьере
+Художественная постановка фильма
+Цвет в костюме
+Цветная графика
+Цветоведение
+Цифровой рисунок
+Час куратора
+Шрифт
+Экология жилища
+Экономика
+Экономика и финансы маркетинга
+Экономическая теория
+Этика в продюсировании
+Языки программирования
+CRM-маркетинг
+Digital-маркетинг
+IT в маркетинге`.split('\n').map(x=>x.trim()).filter(Boolean))];
+let discCache=null,DW=40,doff=0,foliage='t',T0=Date.now();
+// disciplines wrapped into centered lines; the tree is a window that scrolls through them, one line per second
+function discLines(W){
+  if(discCache&&discCache.W===W)return discCache.L;
+  const L=[];
+  for(const name of DISC){
+    let cur='',first=true;
+    const push=()=>{L.push({t:cur,f:first});first=false;cur=''};
+    for(const w0 of name.split(' ')){let w=w0;
+      while(w.length>W){if(cur)push();cur=w.slice(0,W);push();w=w.slice(W)}
+      if(cur.length+(cur?1:0)+w.length<=W)cur+=(cur?' ':'')+w;else{push();cur=w}}
+    if(cur)push();
+  }
+  discCache={W,L};return L;
+}
+let astr='',astarts=new Set(),ai=0;
+function rowSpan(y){ // x-range of the tree on row y (same geometry as the drawing loop)
+  const[k,v]=tier(y),h0=half(y),bq=y*0.4+k*0.37,q=bq-Math.floor(bq),saw=(q-0.45)*2.0,amp=1.6*(0.3+v);
+  return Math.round(cx+h0+saw+(hash(y,2,6)-0.4)*amp)-Math.round(cx-(h0+saw+(hash(y,1,5)-0.4)*amp))+1;
+}
+function mkAll(cells){ // every discipline once, alphabetical; entries are shortened only as much as needed to fit
+  const N=cells*4,fit=m=>DISC.reduce((t,n)=>t+Math.min(n.length,m)+1,0)<=N;
+  let lo=6,hi=160;while(lo<hi){const m=(lo+hi+1)>>1;if(fit(m))lo=m;else hi=m-1}
+  let out='';const st=new Set();
+  for(const n of DISC){st.add(out.length);out+=(n.length>lo?n.slice(0,lo-1)+'…':n)+'·'}
+  astr=out;astarts=st;ai=0;
+}
+function discChar(x,y){
+  const L=discLines(DW),ln=L[(doff+(y-topY))%L.length],t=ln.t,i=x-(Math.round(cx)-(DW>>1))-((DW-t.length)>>1);
+  if(i<0||i>=t.length)return[' ',false];
+  return[t[i],ln.f&&i===0];
+}
 const TARGET=new Date(2026,11,31,0,0,0);
 function mkStr(){
   const d=TARGET-new Date();
@@ -93,16 +337,18 @@ function mkStr(){
 }
 let tstr=mkStr(),ti=0,lastSecTick=-1;
 function build(){
-  tstr=mkStr();ti=0;lastSecTick=Math.floor(Date.now()/1000);
+  tstr=mkStr();ti=0;DW=Math.max(24,Math.floor(R*2));doff=Math.floor((Date.now()-T0)/1000);lastSecTick=Math.floor(Date.now()/1000);
   layer=document.createElement('canvas');layer.width=W*dpr;layer.height=H*dpr;
   const t=layer.getContext('2d');t.setTransform(dpr,0,0,dpr,0,0);setFont(t,false);
   occ=new Set();
+  if(mode===0&&foliage==='a'){let cnt=0;for(let y=topY;y<=botY;y++)cnt+=rowSpan(y);mkAll(cnt)}
   // tree body: cone lighting from the front-left + shadow under each tier + drooping branch ribs
   if(mode===0)for(let y=topY;y<=botY;y++){
     const[k,v]=tier(y),h0=half(y);
     const bq=y*0.4+k*0.37,q=bq-Math.floor(bq);            // position inside the current horizontal branch
     const saw=(q-0.45)*2.0,amp=1.6*(0.3+v);               // branch tips droop: sawtooth silhouette
     const hwL=h0+saw+(hash(y,1,5)-0.4)*amp,hwR=h0+saw+(hash(y,2,6)-0.4)*amp;
+    const rowC=[];
     for(let x=Math.round(cx-hwL);x<=Math.round(cx+hwR);x++){
       const hw=x<cx?hwL:hwR,d=Math.max(-1,Math.min(1,(x-cx)/hw)),nz=Math.sqrt(1-d*d),hh=hash(x,y,1);
       let lam=0.14+0.86*clamp(-0.45*d+0.82*nz);
@@ -112,12 +358,24 @@ function build(){
       lam*=(0.25+0.95*sh)*(0.7+0.4*frond);
       if(v>0.8)lam+=0.12*(v-0.8)/0.2;
       if(Math.abs(d)>0.85)lam*=0.78;
+      if(foliage==='a'){rowC.push([x,clamp(lam+(hh-0.5)*0.14),hh]);occ.add(y*1000+x);continue}
       // the countdown text itself is the foliage: every cell takes the next character of the stream
-      const c0=tstr[ti++%tstr.length],dig=c0>='0'&&c0<='9',L0=clamp(lam+(hh-0.5)*0.14),L=dig?clamp(L0+0.2):L0*(c0===' '?0.5:0.88);
+      let c0,dig;
+      if(foliage==='d'){const r=discChar(x,y);c0=r[0];dig=r[1]}else{c0=tstr[ti++%tstr.length];dig=c0>='0'&&c0<='9'}
+      const L0=clamp(lam+(hh-0.5)*0.14),L=dig?clamp(L0+0.2):L0*(c0===' '?0.5:0.88);
       const dust=k>0&&v<0.1&&Math.abs(d)>0.55&&hh>0.4&&q<0.4;
       setFont(t,dig||L>0.62);
       put(t,x,y,dust?'*':(c0===' '?'·':c0),dust?'#e8f2ff':`hsl(${dig?122:140-25*L+(hh-0.5)*14} ${50+18*L}% ${6+L*56}%)`,dust?0.85:1);
       occ.add(y*1000+x);
+    }
+    if(foliage==='a'&&rowC.length){ // 2 x 2 tiny characters per cell, read top to bottom
+      t.font=`${ch*0.47}px ${FAM}`;t.textAlign='center';t.textBaseline='middle';
+      for(let j=0;j<2;j++)for(const[x,Lc,hh]of rowC)for(let i=0;i<2;i++){
+        const c=astr[ai]||' ',st=astarts.has(ai);ai++;if(c===' ')continue;
+        const L=st?clamp(Lc+0.32):Lc*0.95+0.06;
+        t.globalAlpha=1;t.fillStyle=`hsl(${st?122:140-25*L+(hh-0.5)*14} ${50+18*L}% ${6+L*58}%)`;
+        t.fillText(c,ox+(x+(i+0.5)/2)*cw,(y+(j+0.5)/2)*ch);
+      }
     }
   }
   setFont(t,false);
@@ -262,21 +520,9 @@ function buildFrame(t){
     const c=fixed||(ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/'));
     for(let i=0;i<=n;i++)P(x0+(n?dx*i/n:0),y0+(n?dy*i/n:0),c,col,a);
   };
-  const nx=()=>{const c=tstr[ti++%tstr.length];return c===' '?'·':c};
-  const textLine=(x0,y0,x1,y1,col,a)=>{ // characters of the countdown laid along a straight segment
-    x0=Math.round(x0);y0=Math.round(y0);x1=Math.round(x1);y1=Math.round(y1);
-    const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(dx),Math.abs(dy)),dir=dx<0?-1:1;let last=null;
-    for(let i=0;i<=n;i++){const x=Math.round(x0+(n?dx*i/n:0)),y=Math.round(y0+(n?dy*i/n:0)),k=y*1000+x;if(k===last)continue;last=k;
-      const c=nx(),dg=c>='0'&&c<='9';P(x,y,c,dg?'#f4f8ff':col,a)}
-  };
-  const tube=(x0,y0,x1,y1,front)=>{line(x0,y0,x1,y1,front?'#e4ebf7':'#566178',front?1:0.55);textLine(x0+1,y0,x1+1,y1,front?'#8d9bb4':'#3d475b',front?1:0.55)};
+  const tube=(x0,y0,x1,y1,front)=>{line(x0,y0,x1,y1,front?'#e4ebf7':'#566178',front?1:0.55);line(x0+1,y0,x1+1,y1,front?'#8d9bb4':'#3d475b',front?1:0.55)};
   const cx0=Math.round(cx),rry=3;
   const ringPt=(rx,ry,a)=>[cx+rx*Math.cos(a),ringY+ry*Math.sin(a)];
-  const arcText=(rx,ry,a0,a1,step,col,al)=>{ // countdown text running along the ring, left to right
-    let lk=null;
-    for(let a=a0;step>0?a<=a1:a>=a1;a+=step){const p=ringPt(rx,ry,a),x=Math.round(p[0]),y=Math.round(p[1]),k=y*1000+x;if(k===lk)continue;lk=k;
-      const c=nx(),dg=c>='0'&&c<='9';P(x,y,c,dg?'#ffffff':col,al)}
-  };
   const arc=(rx,ry,a0,a1,col,al)=>{
     for(let a=a0;a<=a1;a+=0.02){
       const dx=-rx*Math.sin(a),dy=ry*Math.cos(a),ang=Math.atan2(Math.abs(dy)*ch,Math.abs(dx)*cw)*57.3;
@@ -290,9 +536,9 @@ function buildFrame(t){
   // back layer (dimmer): legs, poles, back arcs
   for(const a of legs)if(sin(a)<=0){const p=ringPt(ringRx,rry,a);tube(p[0],p[1],p[0]+(p[0]-cx)*0.12,floorY,false)}
   for(const a of poles)if(sin(a)<=0){const p=ringPt(ringRx,rry,a);tube(cx0,apexY,p[0],p[1],false)}
-  arcText(ringRx,rry,Math.PI,2*Math.PI,0.02,'#566178',0.6);arc(ringRx*0.8,rry*0.8,Math.PI,2*Math.PI,'#566178',0.55);
+  arc(ringRx,rry,Math.PI,2*Math.PI,'#566178',0.55);arc(ringRx*0.8,rry*0.8,Math.PI,2*Math.PI,'#566178',0.55);
   // front layer: ring arcs, legs, poles, plates
-  arcText(ringRx,rry,Math.PI,0,-0.02,'#b4bfd3',1);arc(ringRx*0.8,rry*0.8,0,Math.PI,'#b4bfd3',1);
+  arc(ringRx,rry,0,Math.PI,'#b4bfd3',1);arc(ringRx*0.8,rry*0.8,0,Math.PI,'#b4bfd3',1);
   for(const a of legs)if(sin(a)>0){const p=ringPt(ringRx,rry,a);tube(p[0],p[1],p[0]+(p[0]-cx)*0.12,floorY,true);P(p[0]+(p[0]-cx)*0.12,floorY,'=','#e4ebf7',1)}
   for(const a of poles)if(sin(a)>0){const p=ringPt(ringRx,rry,a);tube(cx0,apexY,p[0],p[1],true);
     for(let i=-1;i<=2;i++)P(p[0]+i,p[1],'#','#7e8aa0',1);}
@@ -330,8 +576,14 @@ async function startCam(){
   }catch(e){camOn=false;setBtn();toast('Нет доступа к камере. Откройте страницу в браузере и разрешите камеру')}
 }
 function stopCam(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;camOn=false;mask.fill(0);tracks=[];poseTracks=[];setBtn()}
-const modeBtn=document.getElementById('mode');
-modeBtn.addEventListener('click',()=>{mode^=1;apexY=topY+(mode?12:7);modeBtn.classList.toggle('on',mode===1);modeBtn.setAttribute('aria-pressed',mode===1);try{build()}catch(e){console.error(e)}});
+const VIEWS=[['Арт-конструкция',1,'t'],['Зелёная ёлка: таймер',0,'t'],['Зелёная ёлка: дисциплины, прокрутка',0,'d'],['Зелёная ёлка: все дисциплины сразу',0,'a']];
+const vbtns=[...document.querySelectorAll('#bar [data-v]')];
+function setView(i){
+  const v=VIEWS[i];mode=v[1];foliage=v[2];T0=Date.now();apexY=topY+(mode?12:7);
+  vbtns.forEach(b=>{const on=+b.dataset.v===i;b.classList.toggle('on',on);b.setAttribute('aria-pressed',on)});
+  toast(v[0]);try{build()}catch(e){console.error(e)}
+}
+vbtns.forEach(b=>b.addEventListener('click',()=>setView(+b.dataset.v)));
 
 function processCam(){
   if(poseState==='ready')return;
@@ -511,7 +763,7 @@ function drawPeople(){
 function frame(ms){try{draw(ms)}catch(e){console.error(e)}requestAnimationFrame(frame)}
 function draw(ms){
   const dt=Math.min(0.05,(ms-last)/1000);last=ms;const sec=ms/1000;
-  if(Math.floor(Date.now()/1000)!==lastSecTick){try{build()}catch(e){console.error(e)}}
+  if(mode===0&&foliage!=='a'&&Math.floor(Date.now()/1000)!==lastSecTick){try{build()}catch(e){console.error(e)}}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(0,0,W,H);
   setFont(ctx,false);
   for(const s of stars){if(occ.has(s[1]*1000+s[0]))continue;put(ctx,s[0],s[1],'.','#9fb4e8',0.25+0.4*Math.sin(sec*0.8+s[2]))}
