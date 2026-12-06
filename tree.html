@@ -11,13 +11,14 @@
 html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
 body{height:100%;margin:0;background:var(--bg);overflow:hidden}
 canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;display:block}
-#timer{--c1:#19ff3d;--c3:#2a4bff;position:fixed;inset:0;z-index:5;pointer-events:none;box-sizing:border-box;padding:calc(3vh + env(safe-area-inset-top,0px)) 0 0;overflow:hidden;background:rgba(7,11,20,.34);font-family:"Inter Tight","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-weight:300;font-size:min(30vw,19vh);line-height:.95;letter-spacing:-.045em;font-variant-numeric:tabular-nums;transition:opacity .4s,visibility .4s}
+#timer{--c1:#19ff3d;--c3:#2a4bff;position:fixed;inset:0;z-index:5;pointer-events:none;box-sizing:border-box;padding:calc(3vh + env(safe-area-inset-top,0px)) 0 0;overflow:hidden;background:rgba(7,11,20,.34);font-family:"Inter Tight","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-weight:300;font-size:min(30vw,17vh);line-height:.95;letter-spacing:-.045em;font-variant-numeric:tabular-nums;transition:opacity .4s,visibility .4s}
 #timer.off{opacity:0;visibility:hidden}
 #timer .ln{display:flex;white-space:nowrap;margin-left:-1.5vw;transition:color 1.2s}
 #timer .l1{color:var(--c1)}
-#timer .l2{justify-content:flex-end;margin:0 -1.5vw 0 0;font-size:.82em;color:var(--c1);opacity:.6}
-#timer .l3{color:var(--c3)}
-#timer .l4{color:#dfe4ee;opacity:.7}
+#timer .l2{color:var(--c3)}
+#timer .l3{color:var(--c1)}
+#timer .l4{color:var(--c3)}
+#timer .u{align-self:flex-end;margin:0 0 .22em .35em;font-size:.15em;letter-spacing:0;font-weight:400;opacity:.85}
 #timer .d{display:inline-block;height:1.05em;overflow:hidden;vertical-align:top}
 #timer .d>i{display:block;font-style:normal}
 #timer .d b{display:block;height:1.05em;font-weight:inherit}
@@ -55,8 +56,7 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 19M12 3l7 16M12 3v16"/><ellipse cx="12" cy="19" rx="8" ry="2.2"/></svg>
 </button>
 <div id="timer" role="timer" aria-label="Таймер до Нового года">
-<div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3">01 Янв</div><div class="ln l4"></div>
-<div class="cap">до Нового года: дни.часы / минуты.секунды</div></div>
+<div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3"></div><div class="ln l4"></div></div>
 <div class="sB"></div>
 <div class="sC"></div>
 </div>
@@ -84,7 +84,16 @@ function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(NT-1,Math.floor(u*NT));
 function half(y){if(mode===1){if(y<apexY||y>ringY-1)return -1;return ringRx*(y-apexY)/(ringY-apexY)+0.3}
   const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.5+0.5*Math.pow(v,0.9))+0.6}
 
+const TARGET=new Date(2026,11,31,0,0,0);
+function mkStr(){
+  const d=TARGET-new Date();
+  if(d<=0)return 'С НОВЫМ ГОДОМ 2027 ';
+  const s=Math.floor(d/1000),p=n=>String(n).padStart(2,'0');
+  return `${p(Math.floor(s/86400))}д ${p(Math.floor(s%86400/3600))}ч ${p(Math.floor(s%3600/60))}м ${p(s%60)}с `;
+}
+let tstr=mkStr(),ti=0,lastSecTick=-1;
 function build(){
+  tstr=mkStr();ti=0;lastSecTick=Math.floor(Date.now()/1000);
   layer=document.createElement('canvas');layer.width=W*dpr;layer.height=H*dpr;
   const t=layer.getContext('2d');t.setTransform(dpr,0,0,dpr,0,0);setFont(t,false);
   occ=new Set();
@@ -103,10 +112,11 @@ function build(){
       lam*=(0.25+0.95*sh)*(0.7+0.4*frond);
       if(v>0.8)lam+=0.12*(v-0.8)/0.2;
       if(Math.abs(d)>0.85)lam*=0.78;
-      const L=clamp(lam+(hh-0.5)*0.14),g=RAMP[Math.min(4,Math.floor(L*5))];
+      // the countdown text itself is the foliage: every cell takes the next character of the stream
+      const c0=tstr[ti++%tstr.length],dig=c0>='0'&&c0<='9',L0=clamp(lam+(hh-0.5)*0.14),L=dig?clamp(L0+0.2):L0*(c0===' '?0.5:0.88);
       const dust=k>0&&v<0.1&&Math.abs(d)>0.55&&hh>0.4&&q<0.4;
-      setFont(t,L>0.55);
-      put(t,x,y,dust?'*':g[Math.floor(hash(x,y,3)*g.length)],dust?'#e8f2ff':`hsl(${140-25*L+(hh-0.5)*14} ${50+18*L}% ${6+L*56}%)`,dust?0.85:1);
+      setFont(t,dig||L>0.62);
+      put(t,x,y,dust?'*':(c0===' '?'·':c0),dust?'#e8f2ff':`hsl(${dig?122:140-25*L+(hh-0.5)*14} ${50+18*L}% ${6+L*56}%)`,dust?0.85:1);
       occ.add(y*1000+x);
     }
   }
@@ -252,9 +262,21 @@ function buildFrame(t){
     const c=fixed||(ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/'));
     for(let i=0;i<=n;i++)P(x0+(n?dx*i/n:0),y0+(n?dy*i/n:0),c,col,a);
   };
-  const tube=(x0,y0,x1,y1,front)=>{line(x0,y0,x1,y1,front?'#e4ebf7':'#566178',front?1:0.55);line(x0+1,y0,x1+1,y1,front?'#8d9bb4':'#3d475b',front?1:0.55)};
+  const nx=()=>{const c=tstr[ti++%tstr.length];return c===' '?'·':c};
+  const textLine=(x0,y0,x1,y1,col,a)=>{ // characters of the countdown laid along a straight segment
+    x0=Math.round(x0);y0=Math.round(y0);x1=Math.round(x1);y1=Math.round(y1);
+    const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(dx),Math.abs(dy)),dir=dx<0?-1:1;let last=null;
+    for(let i=0;i<=n;i++){const x=Math.round(x0+(n?dx*i/n:0)),y=Math.round(y0+(n?dy*i/n:0)),k=y*1000+x;if(k===last)continue;last=k;
+      const c=nx(),dg=c>='0'&&c<='9';P(x,y,c,dg?'#f4f8ff':col,a)}
+  };
+  const tube=(x0,y0,x1,y1,front)=>{line(x0,y0,x1,y1,front?'#e4ebf7':'#566178',front?1:0.55);textLine(x0+1,y0,x1+1,y1,front?'#8d9bb4':'#3d475b',front?1:0.55)};
   const cx0=Math.round(cx),rry=3;
   const ringPt=(rx,ry,a)=>[cx+rx*Math.cos(a),ringY+ry*Math.sin(a)];
+  const arcText=(rx,ry,a0,a1,step,col,al)=>{ // countdown text running along the ring, left to right
+    let lk=null;
+    for(let a=a0;step>0?a<=a1:a>=a1;a+=step){const p=ringPt(rx,ry,a),x=Math.round(p[0]),y=Math.round(p[1]),k=y*1000+x;if(k===lk)continue;lk=k;
+      const c=nx(),dg=c>='0'&&c<='9';P(x,y,c,dg?'#ffffff':col,al)}
+  };
   const arc=(rx,ry,a0,a1,col,al)=>{
     for(let a=a0;a<=a1;a+=0.02){
       const dx=-rx*Math.sin(a),dy=ry*Math.cos(a),ang=Math.atan2(Math.abs(dy)*ch,Math.abs(dx)*cw)*57.3;
@@ -268,9 +290,9 @@ function buildFrame(t){
   // back layer (dimmer): legs, poles, back arcs
   for(const a of legs)if(sin(a)<=0){const p=ringPt(ringRx,rry,a);tube(p[0],p[1],p[0]+(p[0]-cx)*0.12,floorY,false)}
   for(const a of poles)if(sin(a)<=0){const p=ringPt(ringRx,rry,a);tube(cx0,apexY,p[0],p[1],false)}
-  arc(ringRx,rry,Math.PI,2*Math.PI,'#566178',0.55);arc(ringRx*0.8,rry*0.8,Math.PI,2*Math.PI,'#566178',0.55);
+  arcText(ringRx,rry,Math.PI,2*Math.PI,0.02,'#566178',0.6);arc(ringRx*0.8,rry*0.8,Math.PI,2*Math.PI,'#566178',0.55);
   // front layer: ring arcs, legs, poles, plates
-  arc(ringRx,rry,0,Math.PI,'#b4bfd3',1);arc(ringRx*0.8,rry*0.8,0,Math.PI,'#b4bfd3',1);
+  arcText(ringRx,rry,Math.PI,0,-0.02,'#b4bfd3',1);arc(ringRx*0.8,rry*0.8,0,Math.PI,'#b4bfd3',1);
   for(const a of legs)if(sin(a)>0){const p=ringPt(ringRx,rry,a);tube(p[0],p[1],p[0]+(p[0]-cx)*0.12,floorY,true);P(p[0]+(p[0]-cx)*0.12,floorY,'=','#e4ebf7',1)}
   for(const a of poles)if(sin(a)>0){const p=ringPt(ringRx,rry,a);tube(cx0,apexY,p[0],p[1],true);
     for(let i=-1;i<=2;i++)P(p[0]+i,p[1],'#','#7e8aa0',1);}
@@ -489,6 +511,7 @@ function drawPeople(){
 function frame(ms){try{draw(ms)}catch(e){console.error(e)}requestAnimationFrame(frame)}
 function draw(ms){
   const dt=Math.min(0.05,(ms-last)/1000);last=ms;const sec=ms/1000;
+  if(Math.floor(Date.now()/1000)!==lastSecTick){try{build()}catch(e){console.error(e)}}
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(0,0,W,H);
   setFont(ctx,false);
   for(const s of stars){if(occ.has(s[1]*1000+s[0]))continue;put(ctx,s[0],s[1],'.','#9fb4e8',0.25+0.4*Math.sin(sec*0.8+s[2]))}
@@ -527,7 +550,7 @@ startCam();
 (()=>{
 const el=document.getElementById('timer'),btn=document.getElementById('tbtn');
 const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-const lines=[...el.querySelectorAll('.ln')],cells=[[],[]],built=['',''];
+const lines=[...el.querySelectorAll('.ln')],cells=[[],[],[],[]],built=['','','',''],labs=[];
 const PAL=['#19ff3d','#2a4bff','#ff3b4e','#ffffff','#ffd24a','#ff8bd1'];
 function build(i,str){
   const ln=lines[i];ln.textContent='';cells[i]=[];
@@ -536,6 +559,7 @@ function build(i,str){
     const d=document.createElement('span'),col=document.createElement('i');
     d.className='d';col.innerHTML='<b>'+c+'</b>';d.appendChild(col);d._v=c;d._col=col;ln.appendChild(d);cells[i].push(d);
   }
+  const u=document.createElement('span');u.className='u';ln.appendChild(u);labs[i]=u;
 }
 function setDigit(d,v){
   if(d._v===v)return;const old=d._v,col=d._col;d._v=v;
@@ -546,16 +570,15 @@ function setDigit(d,v){
   clearTimeout(d._t);d._t=setTimeout(()=>{col.style.transition='none';col.style.transform='translateY(0)';col.innerHTML='<b>'+v+'</b>'},620);
 }
 function update(){
-  const now=new Date(),y=now.getFullYear()+1,diff=Math.max(0,new Date(y,0,1)-now),s=Math.floor(diff/1000);
+  const diff=Math.max(0,new Date(2026,11,31,0,0,0)-new Date()),s=Math.floor(diff/1000);
   const p=n=>String(n).padStart(2,'0');
-  const strs=[p(Math.floor(s/86400))+'.'+p(Math.floor(s%86400/3600)),p(Math.floor(s%3600/60))+'.'+p(s%60)];
-  strs.forEach((str,i)=>{
-    if(built[i].length!==str.length){build(i,str)}
+  const vals=[Math.floor(s/86400),Math.floor(s%86400/3600),Math.floor(s%3600/60),s%60]; // days, hours, minutes, seconds
+  for(let i=0;i<4;i++){ // lines top to bottom: seconds, minutes, hours, days
+    const u=3-i,v=vals[u],str=p(v);
+    if(built[i].length!==str.length)build(i,str);
     else[...str].forEach((c,k)=>{const d=cells[i][k];if(d)setDigit(d,c)});
-    built[i]=str;
-  });
-  lines[3].textContent=String(y).slice(-2);
-  const vals=[Math.floor(s/86400),Math.floor(s%86400/3600),Math.floor(s%3600/60),s%60];
+    built[i]=str;labs[i].textContent=plural(v,UN[u].f);
+  }
   if(style==='B')updB(vals);else if(style==='C')updC(vals);
 }
 let ci=0;
