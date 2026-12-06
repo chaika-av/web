@@ -30,6 +30,7 @@
   var W, H, ctx, img, px, t, t2;
   var MAXA = 40000, ax, ay, aa, count = 0, head = 0;
   var SA = 0.6, SD = 9, TURN = 0.45, SPEED = 1.1, DEP = 0.22, DECAY = 0.965, DIFF = 0.35;
+  var tm = 0, mm = null, MW = 0, MH = 0;
   var ptrs = {};
   var mode = 'touch', vid = null, sc = document.createElement('canvas'), sctx = sc.getContext('2d', { willReadFrequently: true });
   var camOn = false, prev = null, stream = null;
@@ -65,25 +66,50 @@
   // Движение людей: разность соседних кадров камеры -> точки, откуда растёт слизевик
   function camStep() {
     if (!camOn || !vid || !vid.videoWidth) return;
-    var CW = 48, CH = Math.max(8, Math.round(CW * H / W));
+    var CW = 64, CH = Math.max(8, Math.round(CW * H / W));
     if (sc.width !== CW || sc.height !== CH) { sc.width = CW; sc.height = CH; prev = null; }
     var vw = vid.videoWidth, vh = vid.videoHeight, sa = W / H, sx = 0, sy = 0, sw = vw, sh = vh;
     if (vw / vh > sa) { sw = vh * sa; sx = (vw - sw) / 2; } else { sh = vw / sa; sy = (vh - sh) / 2; }
     sctx.save(); sctx.scale(-1, 1); sctx.drawImage(vid, sx, sy, sw, sh, -CW, 0, CW, CH); sctx.restore();
     var d = sctx.getImageData(0, 0, CW, CH).data, cur = new Uint8Array(CW * CH);
     for (var i = 0; i < cur.length; i++) cur[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3;
-    if (prev) {
-      var spawned = 0, kx = W / CW, ky = H / CH;
-      for (var j = 0; j < cur.length && spawned < 1500; j++) {
-        var df = cur[j] - prev[j];
-        if ((df > 28 || df < -28)) {
-          var cx = (j % CW + 0.5) * kx, cy = (((j / CW) | 0) + 0.5) * ky;
-          spawn(cx, cy, 8); food(cx, cy); spawned += 8;
-          hint.classList.add('off');
-        }
-      }
+    if (!mm || MW !== CW || MH !== CH) { MW = CW; MH = CH; mm = new Float32Array(CW * CH); }
+    var raw = new Float32Array(CW * CH), j, df;
+    if (prev) for (j = 0; j < raw.length; j++) {
+      df = cur[j] - prev[j]; if (df < 0) df = -df;
+      df = df > 10 ? (df - 10) / 60 : 0; raw[j] = df > 1 ? 1 : df;
     }
     prev = cur;
+    // сглаживание в пространстве и во времени (без квадратов, с шлейфом)
+    var yy, xx, dy, dx, s, c, nx, ny, bj, any = false;
+    for (yy = 0; yy < CH; yy++) for (xx = 0; xx < CW; xx++) {
+      s = 0; c = 0;
+      for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
+        nx = xx + dx; ny = yy + dy;
+        if (nx >= 0 && ny >= 0 && nx < CW && ny < CH) { s += raw[ny * CW + nx]; c++; }
+      }
+      bj = yy * CW + xx; mm[bj] = mm[bj] * 0.78 + (s / c) * 0.6;
+      if (mm[bj] > 1) mm[bj] = 1;
+      if (mm[bj] > 0.1) any = true;
+    }
+    if (!any) return;
+    hint.classList.add('off');
+    // билинейное растягивание карты движения на сетку симуляции
+    var fx = (CW - 1) / (W - 1), fy = (CH - 1) / (H - 1), gx, gy, x0, x1, y0, y1, wx, wy, m;
+    for (var y = 0; y < H; y++) {
+      gy = y * fy; y0 = gy | 0; y1 = y0 + 1 < CH ? y0 + 1 : y0; wy = gy - y0;
+      for (var x = 0; x < W; x++) {
+        gx = x * fx; x0 = gx | 0; x1 = x0 + 1 < CW ? x0 + 1 : x0; wx = gx - x0;
+        m = (mm[y0 * CW + x0] * (1 - wx) + mm[y0 * CW + x1] * wx) * (1 - wy) +
+            (mm[y1 * CW + x0] * (1 - wx) + mm[y1 * CW + x1] * wx) * wy;
+        if (m > 0.04) t[y * W + x] += m * 0.3;
+      }
+    }
+    // агенты рождаются в случайных точках внутри движения
+    for (var q = 0; q < 300; q++) {
+      j = (Math.random() * mm.length) | 0;
+      if (Math.random() < mm[j] - 0.1) spawn(((j % CW) + Math.random()) * W / CW, (((j / CW) | 0) + Math.random()) * H / CH, 3);
+    }
   }
 
   // палитра: тёмный -> бирюзовый -> жёлто-белый
@@ -120,7 +146,8 @@
     var R = 3;
     for (var y = -R; y <= R; y++) for (var x = -R; x <= R; x++) {
       var X = (cx + x) | 0, Y = (cy + y) | 0;
-      if (X >= 0 && X < W && Y >= 0 && Y < H) t[Y * W + X] += 1.2;
+      var fl = 1 - Math.sqrt(x * x + y * y) / (R + 1);
+      if (fl > 0 && X >= 0 && X < W && Y >= 0 && Y < H) t[Y * W + X] += 1.2 * fl;
     }
   }
 
@@ -131,6 +158,7 @@
   }
 
   function step() {
+    tm += 0.015;
     if (mode === 'cam') camStep();
     for (var id in ptrs) {
       var p = ptrs[id];
