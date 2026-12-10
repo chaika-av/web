@@ -23,10 +23,10 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .d>i{display:block;font-style:normal}
 #timer .d b{display:block;height:1.05em;font-weight:inherit}
 #timer .cap{position:absolute;right:14px;bottom:calc(18px + env(safe-area-inset-bottom,0px));font:11px/1.3 system-ui,sans-serif;letter-spacing:0;color:#9aa8c7;text-align:right}
-#timer .sA,#timer .sB,#timer .sC{display:none}
+#timer .sA,#timer .sB,#timer .sC,#timer .sD{display:none}
 #timer[data-s="A"] .sA{display:block}
-#timer[data-s="B"] .sB,#timer[data-s="C"] .sC{display:grid}
-#timer .sB,#timer .sC{position:absolute;inset:0;align-content:center;justify-content:center;grid-template-columns:repeat(2,auto);gap:1.4em 1.6em;font-size:clamp(12px,3.6vw,20px);line-height:1.5;letter-spacing:0;color:#fff;padding:0 3vw}
+#timer[data-s="B"] .sB,#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{display:grid}
+#timer .sB,#timer .sC,#timer .sD{position:absolute;inset:0;align-content:center;justify-content:center;grid-template-columns:repeat(2,auto);gap:1.4em 1.6em;font-size:clamp(12px,3.6vw,20px);line-height:1.5;letter-spacing:0;color:#fff;padding:0 3vw}
 #timer .sB,#timer .sC{grid-template-columns:auto}
 @media(min-width:620px){#timer .sB,#timer .sC{grid-template-columns:repeat(2,auto)}}
 @media(min-width:1200px){#timer .sB,#timer .sC{grid-template-columns:repeat(4,auto)}}
@@ -40,10 +40,12 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .wh{position:absolute;left:0;top:50%;width:0;height:0;transition:transform .6s cubic-bezier(.2,.8,.2,1)}
 #timer .sp{position:absolute;left:0;top:0;height:1.5em;margin-top:-.75em;white-space:nowrap;transform-origin:0 50%;transition:opacity .6s}
 #timer .cC .lab{position:absolute;left:15.6em;top:50%;transform:translateY(-50%)}
-#timer[data-s="C"]{background:none}
-#timer[data-s="C"] .sC{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
-#timer[data-s="C"] .cC{width:7em;height:8em}
-#timer[data-s="C"] .wh{left:3.5em}
+#timer[data-s="C"],#timer[data-s="D"]{background:none}
+#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="C"] .cC{width:13em;height:19em}
+#timer[data-s="C"] .wh{left:-8em}
+#timer[data-s="D"] .cC{width:7em;height:8em}
+#timer[data-s="D"] .wh{left:3.5em}
 #bar{position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:10;display:flex;gap:8px}
 #bar button{width:42px;height:42px;border-radius:50%;border:1px solid rgba(255,255,255,.28);background:rgba(7,11,20,.6);color:#9aa8c7;display:grid;place-items:center;cursor:pointer;padding:0}
 #bar button.on{color:#ffd24a;border-color:#ffd24a}
@@ -59,6 +61,7 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 <div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3"></div><div class="ln l4"></div></div>
 <div class="sB"></div>
 <div class="sC"></div>
+<div class="sD"></div>
 </div>
 <div id="bar">
 <button type="button" class="on" data-v="0" aria-pressed="true" aria-label="Серебристая ёлка: все дисциплины" title="Серебристая ёлка: все дисциплины"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 5 11h3l-4 6h5v3h2v-3h5l-4-6h3z"/><path d="M19 4v5M16.5 6.5h5"/></svg></button>
@@ -662,25 +665,30 @@ function segTo(cells,x0,y0,x1,y1){
   const c=ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/');
   for(let i=0;i<=n;i++)setC(cells,x0+(n?dx*i/n:0),y0+(n?dy*i/n:0),c);
 }
-function ellipseOutline(cells,cxe,cye,a,b){ // outline of an ellipse, a and b are half-sizes in cells / rows
+function ellipseOutline(cells,cxe,cye,a,b,star){ // outline of an ellipse (a, b: half-sizes in cells / rows); star = made of snowflakes
   let lk=null;
   for(let t=0;t<6.2832;t+=0.035){
     const x=Math.round(cxe+a*Math.cos(t)),y=Math.round(cye+b*Math.sin(t)),k=y*1000+x;if(k===lk)continue;lk=k;
+    if(star){setC(cells,x,y,'*','#ffffff');continue}
     const dx=-a*Math.sin(t)*cw,dy=b*Math.cos(t)*ch,ang=Math.atan2(Math.abs(dy),Math.abs(dx))*57.3;
     const c=ang<16?(Math.sin(t)<0?'_':'¯'):ang>74?(Math.cos(t)<0?'(':')'):(dx*dy>0?'\\':'/');
     setC(cells,x,y,c);
   }
 }
 function headBox(cells,cxh,top,HW,hh){ // round head with the face of a happy smiley: squinting arc eyes, wide open grin with teeth
-  const a=(HW-1)/2,b=(hh-1)/2;ellipseOutline(cells,cxh,top+b,a,b);
+  const a=(HW-1)/2,b=(hh-1)/2;ellipseOutline(cells,cxh,top+b,a,b,true);
   const ey=Math.round(top+b*0.62),ex=Math.max(2,Math.round(a*0.45));
   setC(cells,cxh-ex-1,ey,'/');setC(cells,cxh-ex,ey,'\\');setC(cells,cxh+ex,ey,'/');setC(cells,cxh+ex+1,ey,'\\');
   const m=Math.max(2,Math.round(a*0.5)),my=Math.round(top+b*1.4); // closed smile
   setC(cells,cxh-m,my,'\\');for(let x=cxh-m+1;x<=cxh+m-1;x++)setC(cells,x,my,'_');setC(cells,cxh+m,my,'/');
 }
-function snowBody(cells,cxc,cyc,rxc){ // a single round body with buttons
-  const ryc=rxc*cw/ch;ellipseOutline(cells,cxc,cyc,rxc,ryc);
+function snowBody(cells,cxc,cyc,rxc){ // one round body of snowflakes with buttons
+  const ryc=rxc*cw/ch;ellipseOutline(cells,cxc,cyc,rxc,ryc,true);
   for(const k of[-0.45,0,0.45])setC(cells,cxc,cyc+k*ryc,'o');
+}
+function baseBall(cells,cxb,cyb,rxb){ // one big lower ball of snowflakes
+  const ryb=rxb*cw/ch;ellipseOutline(cells,cxb,cyb,rxb,ryb,true);
+  for(const k of[-0.3,0.3])setC(cells,cxb,cyb+k*ryb,'o');
 }
 function flush(cells){
   setFont(ctx,true);ctx.shadowColor='#8fe9ff';ctx.shadowBlur=ch*0.5;
@@ -721,7 +729,7 @@ function detectPose(ms){
   for(const t of poseTracks)if(!t.hit)t.miss++;
   poseTracks=poseTracks.filter(t=>t.miss<=4);
 }
-function drawPose(pts){ // snowman: round head, round body, twig arms and snowflake legs that follow the real limbs
+function drawPose(pts){ // snowman of snowflakes: round head, round body, one big lower ball, twig arms
   const V=i=>pts[i][2]>0.4,cells=new Map(),S1=pts[11],S2=pts[12];
   if(!V(11)||!V(12))return;
   const sw=Math.hypot(S1[0]-S2[0],(S1[1]-S2[1])*ch/cw);
@@ -734,18 +742,12 @@ function drawPose(pts){ // snowman: round head, round body, twig arms and snowfl
   snowBody(cells,cxc,cyc,rxc);
   const arm=(a,b,c)=>{
     if(!V(b))return;const S=pts[a],side=S[0]<cxc?-1:1,sx=cxc+side*rxc*0.92,sy=cyc-ryc*0.25;
-    const e=[sx+pts[b][0]-S[0],sy+pts[b][1]-S[1]];segTo(cells,sx,sy,e[0],e[1]);
-    if(V(c)){const w=[e[0]+pts[c][0]-pts[b][0],e[1]+pts[c][1]-pts[b][1]];segTo(cells,e[0],e[1],w[0],w[1]);setC(cells,w[0],w[1],'Y')}
-    else setC(cells,e[0],e[1],'Y');
+    const e=[sx+pts[b][0]-S[0],sy+pts[b][1]-S[1]];starLine(cells,sx,sy,e[0],e[1]);
+    if(V(c))starLine(cells,e[0],e[1],e[0]+pts[c][0]-pts[b][0],e[1]+pts[c][1]-pts[b][1]);
   };
   arm(11,13,15);arm(12,14,16);
-  const leg=(h,k,a)=>{
-    const H=pts[h],side=h===23?-1:1,sx=cxc+side*rxc*0.4,sy=cyc+ryc-0.5;let e,f=null;
-    if(V(h)&&V(k)){e=[sx+pts[k][0]-H[0],sy+pts[k][1]-H[1]];if(V(a))f=[e[0]+pts[a][0]-pts[k][0],e[1]+pts[a][1]-pts[k][1]]}
-    else{e=[sx,sy+ryc*1.1];f=[sx+side*0.5,sy+ryc*2.2]}
-    starLine(cells,sx,sy,e[0],e[1]);if(f)starLine(cells,e[0],e[1],f[0],f[1]);
-  };
-  leg(23,25,27);leg(24,26,28);
+  const hipsOk=V(23)&&V(24),cxb=hipsOk?(pts[23][0]+pts[24][0])/2:cxc,rxb=rxc*1.35,ryb=rxb*cw/ch,cyb=cyc+ryc+ryb-1.5;
+  baseBall(cells,cxb,cyb,rxb);
   flush(cells);
 }
 
@@ -789,7 +791,7 @@ function updateTracks(dets){
   for(const t of tracks)if(!t.hit)t.miss++;
   tracks=tracks.filter(t=>t.miss<=5);
 }
-function drawFigure(v){ // silhouette-only fallback, also a snowman with snowflake legs
+function drawFigure(v){ // silhouette-only fallback: the same snowman of snowflakes
   const[cxp,minY,maxY,lx,ly,rx,ry,fl,fr]=v.map(Math.round);
   const h=maxY-minY+1,hh=Math.max(6,Math.round(h*0.24)),HW=Math.max(9,Math.round(hh*1.65)|1),cells=new Map();
   headBox(cells,cxp,minY,HW,hh);
@@ -798,10 +800,8 @@ function drawFigure(v){ // silhouette-only fallback, also a snowman with snowfla
   const sy=cyc-ryc*0.25;let hlx=cxp-rxc-3,hly=cyc+ryc*0.3,hrx=cxp+rxc+3,hry=hly;
   if(cxp-lx>rxc+1){hlx=lx;hly=Math.max(minY+1,ly)}
   if(rx-cxp>rxc+1){hrx=rx;hry=Math.max(minY+1,ry)}
-  segTo(cells,cxp-rxc*0.92,sy,hlx,hly);setC(cells,hlx,hly,'Y');
-  segTo(cells,cxp+rxc*0.92,sy,hrx,hry);setC(cells,hrx,hry,'Y');
-  const ly0=cyc+ryc-0.5,end=Math.max(maxY,ly0+ryc*2),wide=fr-fl>=3,fL=wide?fl:cxp-3,fR=wide?fr:cxp+3;
-  starLine(cells,cxp-rxc*0.4,ly0,fL,end);starLine(cells,cxp+rxc*0.4,ly0,fR,end);
+  starLine(cells,cxp-rxc*0.92,sy,hlx,hly);starLine(cells,cxp+rxc*0.92,sy,hrx,hry);
+  const rxb=rxc*1.4,ryb=rxb*cw/ch;baseBall(cells,cxp,cyc+ryc+ryb-1.5,rxb);
   flush(cells);
 }
 function drawPeople(){
@@ -886,7 +886,7 @@ function update(){
     else[...str].forEach((c,k)=>{const d=cells[i][k];if(d)setDigit(d,c)});
     built[i]=str;labs[i].textContent=plural(v,UN[u].f);
   }
-  if(style==='B')updB(vals);else if(style==='C')updC(vals);
+  if(style==='B')updB(vals);else if(style==='C')updWheels(WW,vals);else if(style==='D')updWheels(DW,vals);
 }
 let ci=0;
 function recolor(){el.style.setProperty('--c1',PAL[ci%PAL.length]);el.style.setProperty('--c3',PAL[(ci+2)%PAL.length]);ci++}
@@ -921,33 +921,37 @@ function updB(vals){
   });
 }
 // style C: words on spokes of a wheel, the wheel turns one notch per tick
-const DEG=30;
-const CC=UN.map(({n},u)=>{
-  const cell=document.createElement('div'),wh=document.createElement('div');
-  cell.className='cC';wh.className='wh';
-  const sp=[];for(let j=0;j<12;j++){const e=document.createElement('div');e.className='sp';e.style.transform=`rotate(${(j-5)*DEG}deg) translateX(2.2em)`;wh.appendChild(e);sp.push(e)}
-  cell.append(wh);sC.appendChild(cell);return{wh,sp,f:UN[u].f,n,idx:-1};
-});
-function updC(vals){
-  CC.forEach((o,u)=>{
+// wheels: words (or numbers) on spokes of a wheel, the wheel turns one notch per tick
+function mkWheels(box,cfg){
+  return UN.map(({n},u)=>{
+    const cell=document.createElement('div'),wh=document.createElement('div');cell.className='cC';wh.className='wh';
+    const sp=cfg.ks.map(k=>{const e=document.createElement('div');e.className='sp';e.style.transform=`rotate(${k*cfg.deg}deg) translateX(${cfg.r0}em)`;wh.appendChild(e);return e});
+    cell.append(wh);box.appendChild(cell);return{wh,sp,n,idx:-1,cfg};
+  });
+}
+function updWheels(arr,vals){
+  arr.forEach((o,u)=>{
     const v=vals[u];if(v===o.idx)return;
-    const n=o.n,d=o.idx<0?0:((v-o.idx+n/2)%n+n)%n-n/2;
-    o.sp.forEach((e,j)=>{const k=j-5;e.textContent=String(((v+k)%n+n)%n).padStart(2,'0');e.style.opacity=k===0?1:Math.max(0.16,0.62*(1-Math.abs(k)/6.5));e.style.fontWeight=500});
+    const c=o.cfg,n=o.n,d=o.idx<0?0:((v-o.idx+n/2)%n+n)%n-n/2;
+    o.sp.forEach((e,j)=>{const k=c.ks[j];e.textContent=c.txt(u,((v+k)%n+n)%n);e.style.opacity=k===0?1:Math.max(c.minOp,c.op*(1-Math.abs(k)/c.fade));e.style.fontWeight=500});
     if(!reduce&&Math.abs(d)===1){
-      o.wh.style.transition='none';o.wh.style.transform=`rotate(${d*DEG}deg)`;void o.wh.offsetWidth;
+      o.wh.style.transition='none';o.wh.style.transform=`rotate(${d*c.deg}deg)`;void o.wh.offsetWidth;
       o.wh.style.transition='';o.wh.style.transform='rotate(0deg)';
     }else{o.wh.style.transition='none';o.wh.style.transform='rotate(0deg)'}
     o.idx=v;
   });
 }
+const sD=el.querySelector('.sD');
+const WW=mkWheels(sC,{ks:[-4,-3,-2,-1,0,1,2,3,4],deg:8,r0:8,txt:(u,i)=>WL[u][i],op:0.62,minOp:0.12,fade:5.5}); // words, hub just outside the screen edge
+const DW=mkWheels(sD,{ks:[-5,-4,-3,-2,-1,0,1,2,3,4,5,6],deg:30,r0:2.2,txt:(u,i)=>String(i).padStart(2,'0'),op:0.62,minOp:0.16,fade:6.5}); // numbers on a full round dial
 // the button cycles: B (word columns) -> C (word wheels) -> A (big digits) -> off
-const ORDER=['C','B','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',A:'Таймер: крупные цифры',off:'Таймер выключен'};
+const ORDER=['C','D','B','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',D:'Таймер: круглые циферблаты',A:'Таймер: крупные цифры',off:'Таймер выключен'};
 let style='C';try{const v=localStorage.getItem('tree-timer2');if(ORDER.includes(v))style=v}catch(e){}
 function apply(){
   const on=style!=='off';
   el.classList.toggle('off',!on);if(on)el.dataset.s=style;
   btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',on);btn.setAttribute('aria-label',NAMES[style]);btn.title=NAMES[style];
-  BB.forEach(o=>o.idx=-1);CC.forEach(o=>o.idx=-1);update();
+  BB.forEach(o=>o.idx=-1);WW.forEach(o=>o.idx=-1);DW.forEach(o=>o.idx=-1);update();
   try{localStorage.setItem('tree-timer2',style)}catch(e){}
 }
 btn.addEventListener('click',()=>{style=ORDER[(ORDER.indexOf(style)+1)%ORDER.length];apply()});
