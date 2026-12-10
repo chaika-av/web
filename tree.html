@@ -40,7 +40,9 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .wh{position:absolute;left:0;top:50%;width:0;height:0;transition:transform .6s cubic-bezier(.2,.8,.2,1)}
 #timer .sp{position:absolute;left:0;top:0;height:1.5em;margin-top:-.75em;white-space:nowrap;transform-origin:0 50%;transition:opacity .6s}
 #timer .cC .lab{position:absolute;left:15.6em;top:50%;transform:translateY(-50%)}
-#timer[data-s="C"],#timer[data-s="D"]{background:none}
+#timer[data-s="B"],#timer[data-s="C"],#timer[data-s="D"]{background:none}
+#timer[data-s="B"] .sB{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:1.6em 0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="B"] .col{width:11em}
 #timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
 #timer[data-s="C"] .cC{width:13em;height:19em}
 #timer[data-s="C"] .wh{left:-8em}
@@ -904,10 +906,10 @@ const WL=UN.map(u=>Array.from({length:u.n},(_,i)=>ru(i,u.g)));
 const sB=el.querySelector('.sB'),sC=el.querySelector('.sC');
 // style B: columns of number words that slide, the current one is bright
 const BB=UN.map(({n},u)=>{
-  const cell=document.createElement('div'),col=document.createElement('div'),inn=document.createElement('div'),lb=document.createElement('span');
-  cell.className='cell';col.className='col';inn.className='in';lb.className='lab';
+  const cell=document.createElement('div'),col=document.createElement('div'),inn=document.createElement('div');
+  cell.className='cell';col.className='col';inn.className='in';
   const rows=WL[u].map(w=>{const r=document.createElement('div');r.className='r';r.textContent=w;inn.appendChild(r);return r});
-  col.appendChild(inn);cell.append(col,lb);sB.appendChild(cell);return{inn,rows,lb,f:UN[u].f,idx:-1};
+  col.appendChild(inn);cell.append(col);sB.appendChild(cell);return{inn,rows,f:UN[u].f,idx:-1};
 });
 function updB(vals){
   BB.forEach((o,u)=>{
@@ -917,7 +919,7 @@ function updB(vals){
     o.inn.style.transform=`translateY(${(3-v)*1.5}em)`;
     for(let i=o.idx-8;i<=o.idx+8;i++)if(o.rows[i])o.rows[i].style.opacity=0;
     for(let i=v-7;i<=v+7;i++){const r=o.rows[i];if(!r)continue;const d=Math.abs(i-v);r.style.opacity=d===0?1:Math.max(0,0.55-0.08*d);r.style.fontWeight=500}
-    o.idx=v;o.lb.textContent=plural(v,o.f);
+    o.idx=v;
   });
 }
 // style C: words on spokes of a wheel, the wheel turns one notch per tick
@@ -945,14 +947,14 @@ const sD=el.querySelector('.sD');
 const WW=mkWheels(sC,{ks:[-4,-3,-2,-1,0,1,2,3,4],deg:8,r0:8,txt:(u,i)=>WL[u][i],op:0.62,minOp:0.12,fade:5.5}); // words, hub just outside the screen edge
 const DW=mkWheels(sD,{ks:[-5,-4,-3,-2,-1,0,1,2,3,4,5,6],deg:30,r0:2.2,txt:(u,i)=>String(i).padStart(2,'0'),op:0.62,minOp:0.16,fade:6.5}); // numbers on a full round dial
 // the button cycles: B (word columns) -> C (word wheels) -> A (big digits) -> off
-const ORDER=['C','D','B','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',D:'Таймер: круглые циферблаты',A:'Таймер: крупные цифры',off:'Таймер выключен'};
-let style='C';try{const v=localStorage.getItem('tree-timer2');if(ORDER.includes(v))style=v}catch(e){}
+const ORDER=['B','C','D','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',D:'Таймер: круглые циферблаты',A:'Таймер: крупные цифры',off:'Таймер выключен'};
+let style='B';try{const v=localStorage.getItem('tree-timer3');if(ORDER.includes(v))style=v}catch(e){}
 function apply(){
   const on=style!=='off';
   el.classList.toggle('off',!on);if(on)el.dataset.s=style;
   btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',on);btn.setAttribute('aria-label',NAMES[style]);btn.title=NAMES[style];
   BB.forEach(o=>o.idx=-1);WW.forEach(o=>o.idx=-1);DW.forEach(o=>o.idx=-1);update();
-  try{localStorage.setItem('tree-timer2',style)}catch(e){}
+  try{localStorage.setItem('tree-timer3',style)}catch(e){}
 }
 btn.addEventListener('click',()=>{style=ORDER[(ORDER.indexOf(style)+1)%ORDER.length];apply()});
 recolor();apply();
