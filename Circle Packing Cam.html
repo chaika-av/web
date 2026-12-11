@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Circle Packing Cam</title>
+<meta name="claude:search" content="Генеративный эффект: из контура большого круга вырастают касательные круги, как фрактал, и плотность мелких кругов собирает портрет. Берётся стоп-кадр с веб-камеры, по возможности кадрированный по лицу. Чёрно-белая графика, circle packing, Apollonian gasket. Есть демо-режим без камеры.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#000;--fg:#fff;--dim:#888;color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;font:12px ui-monospace,Menlo,Consolas,monospace;color:var(--fg)}
+#stage{position:fixed;inset:0;transition:opacity .9s}
+#stage canvas{position:absolute;inset:0;width:100%;height:100%}
+.th{position:fixed;top:env(safe-area-inset-top,0px);width:min(24vw,150px);aspect-ratio:1;object-fit:cover}
+#cam{right:0;transform:scaleX(-1);filter:grayscale(1) contrast(1.1)}
+#snap{right:calc(min(24vw,150px) + 4px);outline:1px solid #444}
+#fps{position:fixed;top:calc(env(safe-area-inset-top,0px) + 6px);left:10px;color:#3f3;font-size:10px}
+#ui{position:fixed;left:0;right:0;bottom:env(safe-area-inset-bottom,0px);display:flex;gap:8px;flex-wrap:wrap;justify-content:center;align-items:center;padding:10px;color:var(--dim)}
+#ui button,#ui label{background:none;border:1px solid #444;color:#ccc;padding:6px 10px;border-radius:2px;font:inherit}
+#ui input{vertical-align:middle;width:80px}
+#msg{position:fixed;left:0;right:0;top:46%;text-align:center;color:var(--dim);padding:0 20px;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="stage"><canvas id="art"></canvas><canvas id="dyn"></canvas></div>
+<video id="cam" class="th" playsinline muted autoplay></video>
+<canvas id="snap" class="th" width="96" height="96"></canvas>
+<div id="fps"></div><div id="msg"></div>
+<div id="ui">
+  <button id="restart">новый кадр</button>
+  <button id="inv">инверсия</button>
+  <label>контраст <input id="con" type="range" min="0.6" max="3" step="0.1" value="1.6"></label>
+  <label>детали <input id="det" type="range" min="0.6" max="2.4" step="0.1" value="1.2"></label>
+</div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const art=$('art'),dyn=$('dyn'),stage=$('stage'),cam=$('cam'),snapC=$('snap'),msg=$('msg'),fpsEl=$('fps');
+const actx=art.getContext('2d'),dctx=dyn.getContext('2d'),snx=snapC.getContext('2d');
+const S=96,sc=document.createElement('canvas');sc.width=sc.height=S;
+const sx=sc.getContext('2d',{willReadFrequently:true});
+let lum=new Float32Array(S*S).fill(.5),hasCam=false,invert=false,contrast=1.6,detail=1.2;
+let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
+let W,H,dpr,cx,cy,R,CELL=14,grid,gw,gh,big,active,state,holdT,fails,gate,gateFails,done,epoch=0;
+const rMin=1.15,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+function resize(){
+  dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  for(const c of [art,dyn]){c.width=W*dpr;c.height=H*dpr}
+  cx=W/2;cy=H/2;R=Math.min(W,H)*.46;reset();
+}
+function reset(){
+  const my=++epoch;
+  for(const c of [actx,dctx]){c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);c.lineWidth=1;c.strokeStyle='rgba(255,255,255,.88)'}
+  gw=Math.ceil(W/CELL)+1;gh=Math.ceil(H/CELL)+1;
+  grid=Array.from({length:gw*gh},()=>[]);
+  big=[{x:cx,y:cy,r:R}];active=[];fails=0;gateFails=0;done=false;gate=R*.7;
+  circ(actx,cx,cy,R);stage.style.opacity=1;
+  state='wait';
+  capture().then(()=>{if(my===epoch)state='grow'});
+}
+function circ(c,x,y,r){
+  if(r<1.1){c.fillStyle='rgba(255,255,255,.9)';c.fillRect(x-.5,y-.5,1,1);return}
+  c.beginPath();c.arc(x,y,r,0,6.2832);c.stroke();
+}
+// стоп-кадр: по возможности находим лицо и кадрируем по нему
+async function capture(){
+  if(hasCam&&cam.videoWidth){
+    const vw=cam.videoWidth,vh=cam.videoHeight,m=Math.min(vw,vh);
+    let crop=null;
+    if(faceDet){
+      msg.textContent='ищу лицо…';
+      for(let i=0;i<8&&!crop;i++){
+        try{
+          const f=await faceDet.detect(cam);
+          if(f.length){
+            const b=f[0].boundingBox,s=Math.min(Math.max(b.width,b.height)*2.4,m);
+            crop=[clamp(b.x+b.width/2-s/2,0,vw-s),clamp(b.y+b.height/2-s/2,0,vh-s),s];
+          }
+        }catch(e){faceDet=null;break}
+        if(!crop)await sleep(250);
+      }
+      msg.textContent='';
+    }
+    if(!crop)crop=[(vw-m)/2,(vh-m)/2,m];
+    sx.save();sx.translate(S,0);sx.scale(-1,1);
+    sx.drawImage(cam,crop[0],crop[1],crop[2],crop[2],0,0,S,S);sx.restore();
+    const d=sx.getImageData(0,0,S,S).data,n=S*S,h=new Uint32Array(256);
+    for(let i=0;i<n;i++){const v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;lum[i]=v;h[v]++}
+    let a=0,lo=0,hi=255;
+    for(;lo<255&&(a+=h[lo])<n*.03;lo++);
+    a=0;for(;hi>0&&(a+=h[hi])<n*.03;hi--);
+    const rg=Math.max(hi-lo,20);
+    for(let i=0;i<n;i++)lum[i]=clamp((lum[i]-lo)/rg,0,1);
+  }else{
+    const bx=.35+Math.random()*.3,by=.4+Math.random()*.2;
+    for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+      const dd=Math.hypot(x/S-bx,y/S-by);
+      lum[y*S+x]=Math.max(0,1-dd*3.2)+(Math.hypot(x/S-.5,y/S-.78)<.12?.8:0);
+    }
+  }
+  const im=snx.createImageData(S,S);
+  for(let i=0;i<S*S;i++){const v=lum[i]*255;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}
+  snx.putImageData(im,0,0);
+}
+function bright(x,y){
+  const u=((x-cx)/(2*R)+.5)*S|0,v=((y-cy)/(2*R)+.5)*S|0;
+  if(u<0||v<0||u>=S||v>=S)return 0;
+  const b=clamp((lum[v*S+u]-.5)*contrast+.5,0,1);
+  return invert?1-b:b;
+}
+// максимальный радиус свободного круга; lc — окружность, которая его ограничила
+let lc=null;
+function maxR(px,py,minR){
+  let r=Infinity;
+  for(let i=0;i<big.length;i++){
+    const c=big[i],d=Math.hypot(px-c.x,py-c.y);
+    const k=i===0?c.r-d:Math.abs(d-c.r);
+    if(k<r){r=k;lc=c;if(r<minR)return r}
+  }
+  const gx=px/CELL|0,gy=py/CELL|0,w=Math.ceil((r+CELL)/CELL),
+    x0=Math.max(0,gx-w),x1=Math.min(gw-1,gx+w),y0=Math.max(0,gy-w),y1=Math.min(gh-1,gy+w);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const a=grid[y*gw+x];
+    for(let i=0;i<a.length;i++){
+      const c=a[i],k=Math.abs(Math.hypot(px-c.x,py-c.y)-c.r);
+      if(k<r){r=k;lc=c;if(r<minR)return r}
+    }
+  }
+  return r;
+}
+// круг вырастает из точки касания с родителем: центр = P - n*r*(1-t), радиус = r*t
+function make(x,y,r){
+  const d=Math.hypot(x-lc.x,y-lc.y)||1e-6,ux=(x-lc.x)/d,uy=(y-lc.y)/d;
+  const tx=lc.x+ux*lc.r,ty=lc.y+uy*lc.r,l=Math.hypot(x-tx,y-ty)||1e-6;
+  const c={x,y,r};
+  if(r>=CELL*.5)big.push(c);else grid[(y/CELL|0)*gw+(x/CELL|0)].push(c);
+  if(r<3)circ(actx,x,y,r);
+  else active.push({x,y,r,nx:(x-tx)/l,ny:(y-ty)/l,t:0,dur:.3+r/R*1.6});
+}
+function spawn(maxN,budget){
+  const t0=performance.now(),rDark=R*.14;let made=0;
+  while(made<maxN&&performance.now()-t0<budget){
+    for(let k=0;k<40;k++){
+      const a=Math.random()*6.2832,d=Math.sqrt(Math.random())*R,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d;
+      const minR=Math.max(gate,rMin+Math.pow(1-bright(x,y),1.6*detail)*rDark);
+      const r=maxR(x,y,minR);
+      if(r>=minR&&r>=rMin){make(x,y,r-.25);made++;fails=0;gateFails=0}else{fails++;gateFails++}
+    }
+    if(gate>0&&gateFails>350){gate*=.86;if(gate<rMin*1.5)gate=0;gateFails=0}
+    if(gate===0&&fails>9000)return true;
+  }
+  return false;
+}
+function animate(dt){
+  dctx.clearRect(0,0,W,H);
+  for(let i=active.length-1;i>=0;i--){
+    const c=active[i];c.t+=dt/1000/c.dur;
+    if(c.t>=1){circ(actx,c.x,c.y,c.r);active[i]=active[active.length-1];active.pop();continue}
+    const te=1-Math.pow(1-c.t,3),k=c.r*(1-te);
+    dctx.beginPath();dctx.arc(c.x-c.nx*k,c.y-c.ny*k,c.r*te,0,6.2832);dctx.stroke();
+  }
+}
+let last=performance.now(),fc=0,ft=0;
+function loop(now){
+  const dt=Math.min(now-last,60);last=now;fc++;ft+=dt;
+  if(ft>500){fpsEl.textContent=Math.round(fc*1000/ft)+' FPS';fc=0;ft=0}
+  if(state==='grow'){
+    if(!done&&spawn(45,7))done=true;
+    animate(dt);
+    if(done&&!active.length){state='hold';holdT=now+4500}
+  }else if(state==='hold'){
+    if(now>holdT){state='fade';holdT=now+1000;stage.style.opacity=0}
+  }else if(state==='fade'){
+    if(now>holdT)reset();
+  }
+  requestAnimationFrame(loop);
+}
+async function start(){
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
+    cam.srcObject=s;await cam.play();hasCam=true;
+  }catch(e){
+    cam.style.display='none';
+    msg.textContent='Камера недоступна — демо-режим. Откройте страницу в браузере и разрешите камеру.';
+    setTimeout(()=>msg.textContent='',6000);
+  }
+  reset();
+}
+$('restart').onclick=reset;
+$('inv').onclick=()=>{invert=!invert;reset()};
+$('con').oninput=e=>contrast=+e.target.value;
+$('det').oninput=e=>detail=+e.target.value;
+addEventListener('resize',resize);
+resize();start();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
