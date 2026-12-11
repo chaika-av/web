@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>krugi</title>
+<meta name="claude:search" content="Генеративный эффект: из контура большого круга фрактально вырастают касательные круги, плотность мелких кругов собирает портрет с веб-камеры. Сверху лента круглых стоп-кадров, новые заменяют старые. Один портрет перетекает в следующий, структура кругов перестраивается. Чёрно-белая графика, circle packing.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#000;--dim:#888;color-scheme:dark;box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden;font:12px ui-monospace,Menlo,Consolas,monospace;color:#fff}
+canvas{position:fixed;left:0;top:0;pointer-events:none}
+#cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
+#msg{position:fixed;left:0;right:0;top:50%;text-align:center;color:var(--dim);padding:0 20px;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="art"></canvas><canvas id="dyn"></canvas><canvas id="strip"></canvas>
+<video id="cam" playsinline muted autoplay></video>
+<div id="msg"></div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const art=$('art'),dyn=$('dyn'),strip=$('strip'),cam=$('cam'),msg=$('msg');
+const actx=art.getContext('2d'),dctx=dyn.getContext('2d'),sctx=strip.getContext('2d');
+const S=128,sc=document.createElement('canvas');sc.width=sc.height=S;
+const sx=sc.getContext('2d',{willReadFrequently:true});
+let lum=new Float32Array(S*S).fill(.5),hasCam=false,invert=false,contrast=1.6,detail=1.2,ready=false;
+let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
+let W,H,dpr,cx,cy,R,CELL=14,grid,gw,gh,big,active=[],state='wait',holdT,fails,gate,gateFails,done,epoch=0,mode='portrait',cycleStart=0,cycleT=10000,gate0=0,nextPoll=0,polling=false;
+let stripN,stripD,safeTop=0,slots=[],history=[],nextSlot=0,curSlot=-1,anim=null,stripDirty=true;
+const rMin=1.4,rDark=()=>R*.1,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const STY=Array.from({length:12},(_,i)=>`rgba(255,255,255,${(.5+.45*i/11).toFixed(2)})`);
+const aIdx=b=>Math.round(clamp(b,0,1)*11);
+const minRof=b=>rMin+Math.pow(1-b,1.6*detail)*rDark();
+
+function resize(){
+  dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
+  const p=document.createElement('div');p.style.cssText='position:fixed;top:0;padding-top:env(safe-area-inset-top,0px)';
+  document.body.appendChild(p);safeTop=p.offsetHeight;p.remove();
+  stripN=clamp(Math.round(W/110),4,12);stripD=W/stripN;
+  const top=safeTop+stripD,avail=H-top;
+  R=Math.min(W,avail)/2-1;cx=W/2;cy=top+avail/2;
+  for(const c of [art,dyn]){c.width=W*dpr;c.height=H*dpr;c.style.width=W+'px';c.style.height=H+'px'}
+  strip.width=W*dpr;strip.height=stripD*dpr;strip.style.width=W+'px';strip.style.height=stripD+'px';strip.style.top=safeTop+'px';
+  slots=new Array(stripN).fill(null);const h=history.slice(-stripN);h.forEach((c,i)=>slots[i]=c);
+  nextSlot=h.length%stripN;curSlot=h.length?h.length-1:-1;stripDirty=true;
+  reset();
+}
+function reset(){
+  epoch++;
+  for(const c of [actx,dctx]){c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);c.lineWidth=1}
+  initStruct();active=[];fails=0;gateFails=0;done=false;gate=gate0=R*.7;cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000;
+  actx.strokeStyle=STY[0];circ(actx,cx,cy,R,0);
+  state=ready?'grow':'wait';
+}
+function initStruct(){
+  gw=Math.ceil(W/CELL)+1;gh=Math.ceil(H/CELL)+1;
+  grid=Array.from({length:gw*gh},()=>[]);big=[{x:cx,y:cy,r:R,a:0}];
+}
+function circ(c,x,y,r,a){
+  c.strokeStyle=c.fillStyle=STY[a];
+  if(r<1.1){c.fillRect(x-.5,y-.5,1,1);return}
+  c.beginPath();c.arc(x,y,r,0,6.2832);c.stroke();
+}
+function insert(c){
+  if(c.r>=CELL*.5)big.push(c);else grid[clamp(c.y/CELL|0,0,gh-1)*gw+clamp(c.x/CELL|0,0,gw-1)].push(c);
+}
+// ---- захват стоп-кадра (по возможности кадр по лицу) ----
+// есть ли человек в кадре: FaceDetector, а если его нет в браузере — оценка по цвету кожи
+const pc=document.createElement('canvas');pc.width=pc.height=48;const pcx=pc.getContext('2d',{willReadFrequently:true});
+function skinSeen(){
+  const vw=cam.videoWidth,vh=cam.videoHeight,m=Math.min(vw,vh);
+  pcx.drawImage(cam,(vw-m)/2,(vh-m)/2,m,m,0,0,48,48);
+  const d=pcx.getImageData(0,0,48,48).data;let n=0;
+  for(let i=0;i<d.length;i+=4){const r=d[i],g=d[i+1],b=d[i+2],y=.299*r+.587*g+.114*b,cb=128-.169*r-.331*g+.5*b,cr=128+.5*r-.419*g-.081*b;
+    if(y>45&&cb>77&&cb<127&&cr>133&&cr<173)n++}
+  return n/2304>.05;
+}
+async function findPerson(tries){
+  if(!(hasCam&&cam.videoWidth))return null;
+  const vw=cam.videoWidth,vh=cam.videoHeight,m=Math.min(vw,vh);
+  for(let i=0;i<tries;i++){
+    if(faceDet){
+      try{const f=await faceDet.detect(cam);
+        if(f.length){const b=f[0].boundingBox,s=Math.min(Math.max(b.width,b.height)*2.4,m);
+          return [clamp(b.x+b.width/2-s/2,0,vw-s),clamp(b.y+b.height/2-s/2,0,vh-s),s]}
+      }catch(e){faceDet=null}
+    }else if(skinSeen())return [(vw-m)/2,(vh-m)/2,m];
+    if(i<tries-1)await sleep(250);
+  }
+  return null;
+}
+// фрактальная абстракция: сумма октав шума
+function abstractField(){
+  const octs=[];
+  for(let o=0;o<5;o++){const n=3+(1<<o)*2,g=new Float32Array((n+1)*(n+1));for(let i=0;i<g.length;i++)g[i]=Math.random();octs.push([n,g,1/(1<<o)])}
+  let mn=1e9,mx=-1e9;
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+    let v=0;
+    for(const [n,g,a] of octs){
+      const fx=x/S*n,fy=y/S*n,ix=fx|0,iy=fy|0;let tx=fx-ix,ty=fy-iy;tx=tx*tx*(3-2*tx);ty=ty*ty*(3-2*ty);
+      const w=n+1,a0=g[iy*w+ix],a1=g[iy*w+ix+1],b0=g[(iy+1)*w+ix],b1=g[(iy+1)*w+ix+1];
+      v+=a*((a0+(a1-a0)*tx)*(1-ty)+(b0+(b1-b0)*tx)*ty);
+    }
+    lum[y*S+x]=v;if(v<mn)mn=v;if(v>mx)mx=v;
+  }
+  for(let i=0;i<S*S;i++){const t=(lum[i]-mn)/(mx-mn),u=clamp((t-.45)/.3,0,1);lum[i]=u*u*(3-2*u)}
+}
+async function capture(){
+  if(hasCam&&cam.videoWidth){
+    const crop=await findPerson(6);
+    if(!crop){abstractField();return 'abstract'}
+    sx.save();sx.translate(S,0);sx.scale(-1,1);
+    sx.drawImage(cam,crop[0],crop[1],crop[2],crop[2],0,0,S,S);sx.restore();
+    const d=sx.getImageData(0,0,S,S).data,n=S*S,h=new Uint32Array(256);
+    for(let i=0;i<n;i++){const v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8;lum[i]=v;h[v]++}
+    let a=0,lo=0,hi=255;
+    for(;lo<255&&(a+=h[lo])<n*.03;lo++);
+    a=0;for(;hi>0&&(a+=h[hi])<n*.03;hi--);
+    const rg=Math.max(hi-lo,20);
+    for(let i=0;i<n;i++)lum[i]=clamp((lum[i]-lo)/rg,0,1);
+  }else{
+    const bx=.35+Math.random()*.3,by=.4+Math.random()*.2;
+    for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+      lum[y*S+x]=Math.max(0,1-Math.hypot(x/S-bx,y/S-by)*3.2)+(Math.hypot(x/S-.5,y/S-.78)<.12?.8:0);
+    }
+  }
+  pushShot();return 'portrait';
+}
+function pushShot(){
+  const c=document.createElement('canvas');c.width=c.height=S;
+  const g=c.getContext('2d'),im=g.createImageData(S,S);
+  for(let i=0;i<S*S;i++){const v=clamp(lum[i],0,1)*255;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}
+  g.putImageData(im,0,0);
+  history.push(c);if(history.length>12)history.shift();
+  slots[nextSlot]=c;curSlot=nextSlot;anim={slot:curSlot,t0:performance.now()};
+  nextSlot=(nextSlot+1)%stripN;stripDirty=true;
+}
+function drawStrip(now){
+  let animating=false;const d=stripD;
+  sctx.setTransform(dpr,0,0,dpr,0,0);sctx.clearRect(0,0,W,d);sctx.lineWidth=1;
+  for(let i=0;i<stripN;i++){
+    const x=d*(i+.5),y=d/2;let rr=d/2-2;
+    if(anim&&anim.slot===i){const p=clamp((now-anim.t0)/500,0,1);rr*=1-Math.pow(1-p,3);if(p<1)animating=true}
+    sctx.beginPath();sctx.arc(x,y,rr,0,6.2832);
+    if(slots[i]){
+      sctx.save();sctx.clip();sctx.globalAlpha=i===curSlot?1:.6;
+      sctx.drawImage(slots[i],x-rr,y-rr,2*rr,2*rr);sctx.restore();
+      sctx.beginPath();sctx.arc(x,y,rr,0,6.2832);
+      sctx.strokeStyle=i===curSlot?'#fff':'rgba(255,255,255,.5)';
+    }else sctx.strokeStyle='rgba(255,255,255,.2)';
+    sctx.stroke();
+  }
+  stripDirty=animating;
+}
+function bright(x,y){
+  const u=((x-cx)/(2*R)+.5)*S|0,v=((y-cy)/(2*R)+.5)*S|0;
+  if(u<0||v<0||u>=S||v>=S)return 0;
+  const b=clamp((lum[v*S+u]-.5)*contrast+.5,0,1);
+  return invert?1-b:b;
+}
+// ---- геометрия ----
+let lc=null;
+function maxR(px,py,minR){
+  let r=Infinity;
+  for(let i=0;i<big.length;i++){
+    const c=big[i],d=Math.hypot(px-c.x,py-c.y),k=i===0?c.r-d:Math.abs(d-c.r);
+    if(k<r){r=k;lc=c;if(r<minR)return r}
+  }
+  const gx=px/CELL|0,gy=py/CELL|0,w=Math.ceil((r+CELL)/CELL),
+    x0=Math.max(0,gx-w),x1=Math.min(gw-1,gx+w),y0=Math.max(0,gy-w),y1=Math.min(gh-1,gy+w);
+  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+    const a=grid[y*gw+x];
+    for(let i=0;i<a.length;i++){
+      const c=a[i],k=Math.abs(Math.hypot(px-c.x,py-c.y)-c.r);
+      if(k<r){r=k;lc=c;if(r<minR)return r}
+    }
+  }
+  return r;
+}
+// круг вырастает из точки касания с родителем: центр = P - n*r*(1-t), радиус = r*t
+function ok(px,py,s){return maxR(px,py,s-.02)>=s-.02}
+// круг касается родителя в точке T и растёт вдоль нормали, пока не упрётся во второго соседа (как в фрактале Аполлония)
+function make(x,y,r0,b){
+  const L=lc,d=Math.hypot(x-L.x,y-L.y)||1e-6,inside=d<L.r,
+    tx=L.x+(x-L.x)/d*L.r,ty=L.y+(y-L.y)/d*L.r,l=Math.hypot(x-tx,y-ty)||1e-6,
+    nx=(x-tx)/l,ny=(y-ty)/l,cap=inside?L.r*.5:R;
+  let s=Math.min(l,cap);
+  if(s>=4&&cap>s+.5){let lo=s,hi=cap;for(let i=0;i<9;i++){const m=(lo+hi)/2;if(ok(tx+nx*m,ty+ny*m,m))lo=m;else hi=m}s=lo}
+  const px=tx+nx*s,py=ty+ny*s,r=s-.25;
+  if(r<rMin)return;
+  const c={x:px,y:py,r,nx,ny,a:aIdx(bright(px,py))};
+  insert(c);
+  if(r<3)circ(actx,px,py,r,c.a);
+  else active.push({c,p:0,dur:(.3+r/R*1.6)*(mode==='abstract'?4:1),dir:1,delay:0});
+}
+function spawn(maxN,budget,now){
+  const t0=performance.now(),f=(now-cycleStart)/cycleT,abs=mode==='abstract';let made=0;
+  if(f>=1)return true;
+  const tg=f<.7?gate0*Math.pow(1-f/.7,2):0;if(gate>tg)gate=tg;
+  while(made<maxN&&performance.now()-t0<budget){
+    for(let k=0;k<40;k++){
+      const a=Math.random()*6.2832,d=Math.sqrt(Math.random())*R,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d;
+      const b=bright(x,y);
+      if(gate<R*.05&&Math.random()>.08+b*1.3)continue;
+      const minR=Math.max(gate,minRof(b)),r=maxR(x,y,minR);
+      if(r>=minR&&r>=rMin){make(x,y,r,b);made++;fails=0;gateFails=0}else{fails++;gateFails++}
+    }
+    if(!abs&&gate>0&&gateFails>350){gate*=.86;if(gate<rMin*1.5)gate=0;gateFails=0}
+    if(gate===0&&fails>(abs?20000:6000))return true;
+  }
+  return false;
+}
+function animate(dt){
+  dctx.clearRect(0,0,W,H);
+  for(let i=active.length-1;i>=0;i--){
+    const o=active[i],c=o.c;let fin=false;
+    if(o.delay>0)o.delay-=dt/1000;
+    else{o.p+=o.dir*dt/1000/o.dur;if(o.dir>0?o.p>=1:o.p<=0)fin=true}
+    if(fin){if(o.dir>0)circ(actx,c.x,c.y,c.r,c.a);active[i]=active[active.length-1];active.pop();continue}
+    const p=clamp(o.p,0,1),te=1-Math.pow(1-p,3),k=c.r*(1-te);
+    dctx.strokeStyle=STY[c.a];dctx.beginPath();dctx.arc(c.x-c.nx*k,c.y-c.ny*k,c.r*te,0,6.2832);dctx.stroke();
+  }
+}
+// ---- перетекание: старые круги, не подходящие новому портрету, схлопываются в точки касания ----
+function transform(){
+  const old=[];for(let i=1;i<big.length;i++)old.push(big[i]);
+  for(const cell of grid)for(const c of cell)old.push(c);
+  active=[];actx.clearRect(0,0,W,H);
+  initStruct();actx.strokeStyle=STY[0];circ(actx,cx,cy,R,0);
+  let retr=0;
+  for(const c of old){
+    const b=bright(c.x,c.y);let keep=c.r>=minRof(b)*.999,bavg=b;
+    if(keep&&c.r>=3){
+      bavg=(b+bright(c.x+c.r*.6,c.y)+bright(c.x-c.r*.6,c.y)+bright(c.x,c.y+c.r*.6)+bright(c.x,c.y-c.r*.6))/5;
+      keep=c.r<=2.5*minRof(bavg)+3;
+    }
+    if(keep){c.a=aIdx(b);insert(c);circ(actx,c.x,c.y,c.r,c.a)}
+    else if(c.r>=3&&retr<2500){retr++;active.push({c,p:1,dur:.25+c.r/R,dir:-1,delay:Math.random()*.6})}
+  }
+  gate=gate0=R*.25;gateFails=0;fails=0;done=false;cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000;
+}
+async function morph(newShot){
+  const my=epoch;state='wait';
+  if(newShot)mode=await capture();
+  if(my!==epoch)return;
+  transform();state='grow';
+}
+let last=performance.now();
+function loop(now){
+  const dt=Math.min(now-last,60);last=now;
+  if(state==='grow'){
+    if(!done&&spawn(mode==='abstract'?3:90,9,now))done=true;
+    if(done&&!active.length){state='hold';holdT=now+(mode==='abstract'?2000:3000)}
+  }else if(state==='hold'&&now>holdT)morph(true);
+  if(mode==='abstract'&&(state==='grow'||state==='hold')&&!polling&&now>nextPoll){
+    nextPoll=now+1500;polling=true;
+    findPerson(1).then(c=>{polling=false;if(c&&mode==='abstract'&&(state==='grow'||state==='hold'))morph(true)}).catch(()=>{polling=false});
+  }
+  animate(dt);
+  if(stripDirty)drawStrip(now);
+  requestAnimationFrame(loop);
+}
+async function start(){
+  try{
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
+    cam.srcObject=s;await cam.play();hasCam=true;
+  }catch(e){
+    msg.textContent='Камера недоступна — демо-режим. Откройте страницу в браузере и разрешите камеру.';
+    setTimeout(()=>msg.textContent='',6000);
+  }
+  mode=await capture();ready=true;if(state==='wait'){state='grow';cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000}
+}
+addEventListener('resize',resize);
+resize();start();requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
