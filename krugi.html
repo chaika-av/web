@@ -12,6 +12,8 @@ canvas{position:fixed;left:0;top:0;pointer-events:none}
 #cam{position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none}
 #msg{position:fixed;left:0;right:0;top:50%;text-align:center;color:var(--dim);padding:0 20px;pointer-events:none}
 </style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tracking.js/1.1.3/tracking-min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tracking.js/1.1.3/data/face-min.js"></script>
 </head>
 <body>
 <canvas id="art"></canvas><canvas id="dyn"></canvas><canvas id="strip"></canvas>
@@ -25,7 +27,7 @@ const actx=art.getContext('2d'),dctx=dyn.getContext('2d'),sctx=strip.getContext(
 const S=128,sc=document.createElement('canvas');sc.width=sc.height=S;
 const sx=sc.getContext('2d',{willReadFrequently:true});
 let lum=new Float32Array(S*S).fill(.5),hasCam=false,invert=false,contrast=1.6,detail=1.2,ready=false;
-let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
+let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:6})}catch(e){}
 let W,H,dpr,cx,cy,R,CELL=14,grid,gw,gh,big,active=[],state='wait',holdT,fails,gate,gateFails,done,epoch=0,mode='portrait',cycleStart=0,cycleT=10000,gate0=0,nextPoll=0,polling=false;
 let safeTop=0,thumbs=[],history=[],stripDirty=true;
 const rMin=1.25,rDark=()=>R*.1,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
@@ -97,19 +99,54 @@ function headCrop(f){
   const s=Math.min(Math.max(rx,ry)*2*1.15,m);
   return [clamp(ex-s/2,0,vw-s),clamp(ey-s/2,0,vh-s),s,ex,ey,rx,ry];
 }
-async function findPerson(tries){
-  if(!(hasCam&&cam.videoWidth))return null;
-  for(let i=0;i<tries;i++){
-    let f=null;
-    if(faceDet){
-      try{const r=await faceDet.detect(cam);if(r.length){const b=r[0].boundingBox;f=[b.x,b.y,b.width,b.height]}}
-      catch(e){faceDet=null}
-    }else{const sf=skinFace();if(sf){const vw=cam.videoWidth,vh=cam.videoHeight,m=Math.min(vw,vh);return [(vw-m)/2,(vh-m)/2,m]}}
-    if(f)return headCrop(f);
-    if(i<tries-1)await sleep(250);
-  }
-  return null;
+// ---- сканер людей: работает всё время, ищет лица, выбирает самое крупное и ждёт, пока человек остановится ----
+const DW=480,dc=document.createElement('canvas'),dcx=dc.getContext('2d',{willReadFrequently:true});
+let vj=null,vjOut=[],scanning=false,trkF=null,bestSnap=null,looseSnap=null,lastSnapT=0,lastLoose=0;
+const snapTmp=new Float32Array(S*S);
+function initVJ(){
+  try{if(window.tracking&&tracking.ObjectTracker&&tracking.ViolaJones.classifiers.face){
+    vj=new tracking.ObjectTracker('face');vj.setInitialScale(1.2);vj.setStepSize(1.8);vj.setEdgesDensity(.1);
+    vj.on('track',e=>{vjOut=e.data||[]});
+  }}catch(e){vj=null}
 }
+async function detectFaces(){
+  const vw=cam.videoWidth,vh=cam.videoHeight;
+  if(faceDet){try{const r=await faceDet.detect(cam);return r.map(f=>[f.boundingBox.x,f.boundingBox.y,f.boundingBox.width,f.boundingBox.height])}catch(e){faceDet=null}}
+  if(vj){
+    const dh=Math.round(DW*vh/vw);if(dc.width!==DW||dc.height!==dh){dc.width=DW;dc.height=dh}
+    dcx.drawImage(cam,0,0,DW,dh);const im=dcx.getImageData(0,0,DW,dh);
+    vjOut=[];vj.track(im.data,DW,dh);const k=vw/DW;
+    return vjOut.filter(r=>r.total>=2).map(r=>[r.x*k,r.y*k,r.width*k,r.height*k]);
+  }
+  const sf=skinFace();return sf?[sf.concat(true)]:[];
+}
+function cropFor(f){
+  if(f.length>4){const vw=cam.videoWidth,vh=cam.videoHeight,m=Math.min(vw,vh);return [(vw-m)/2,(vh-m)/2,m]}
+  return headCrop(f);
+}
+async function scan(){
+  if(scanning||!hasCam||!cam.videoWidth)return;scanning=true;
+  try{
+    const fs=await detectFaces(),now=performance.now();
+    if(fs.length){
+      fs.sort((a,b)=>b[2]*b[3]-a[2]*a[3]);
+      const f=fs[0],fx=f[0]+f[2]/2,fy=f[1]+f[3]/2,p=trkF;
+      if(p&&Math.hypot(fx-p.cx,fy-p.cy)<p.w*.6&&f[2]/p.w>.7&&f[2]/p.w<1.4){
+        if(Math.hypot(fx-p.cx,fy-p.cy)>p.w*.12)p.since=now;
+        p.cx=fx;p.cy=fy;p.w=f[2];p.last=now;
+      }else trkF={cx:fx,cy:fy,w:f[2],since:now,last:now};
+      if(now-trkF.since>600&&now-lastSnapT>500){
+        lastSnapT=now;
+        const sh=renderCrop(cropFor(f),snapTmp),score=f[2]*(sh+.005);
+        if(!bestSnap||now-bestSnap.t>6000||score>bestSnap.score*.7)bestSnap={lum:snapTmp.slice(),t:now,score};
+      }else if(now-lastLoose>500){
+        lastLoose=now;renderCrop(cropFor(f),snapTmp);looseSnap={lum:snapTmp.slice(),t:now};
+      }
+    }else if(trkF&&performance.now()-trkF.last>800)trkF=null;
+  }catch(e){}
+  scanning=false;
+}
+const fresh=(s,ms)=>s&&performance.now()-s.t<ms;
 // фрактальная абстракция: сумма октав шума
 function abstractField(){
   const octs=[];
@@ -126,30 +163,44 @@ function abstractField(){
   }
   for(let i=0;i<S*S;i++){const t=(lum[i]-mn)/(mx-mn),u=clamp((t-.45)/.3,0,1);lum[i]=u*u*(3-2*u)}
 }
+// кадр головы -> яркость (с мягкой маской вокруг эллипса головы); возвращает резкость
+function renderCrop(crop,dst){
+  sx.save();sx.translate(S,0);sx.scale(-1,1);
+  sx.drawImage(cam,crop[0],crop[1],crop[2],crop[2],0,0,S,S);sx.restore();
+  const d=sx.getImageData(0,0,S,S).data,h=new Uint32Array(256),wg=new Float32Array(S*S);
+  const hm=crop.length>3,k=S/crop[2],eu=hm?S-(crop[3]-crop[0])*k:S/2,ev=hm?(crop[4]-crop[1])*k:S/2,ra=hm?crop[5]*k:1e9,rb=hm?crop[6]*k:1e9;
+  let n=0;
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+    const i=y*S+x,v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8,dd=Math.hypot((x-eu)/ra,(y-ev)/rb);
+    dst[i]=v;wg[i]=.18+.82*clamp((1-dd)/.35,0,1);
+    if(dd<1){h[v]++;n++}
+  }
+  let a=0,lo=0,hi=255;
+  for(;lo<255&&(a+=h[lo])<n*.03;lo++);
+  a=0;for(;hi>0&&(a+=h[hi])<n*.03;hi--);
+  const rg=Math.max(hi-lo,20);
+  for(let i=0;i<S*S;i++)dst[i]=clamp((dst[i]-lo)/rg,0,1);
+  let g=0,gn=0;
+  for(let y=1;y<S-1;y++)for(let x=1;x<S-1;x++){const i=y*S+x;if(wg[i]>=1){g+=Math.abs(dst[i+1]-dst[i-1])+Math.abs(dst[i+S]-dst[i-S]);gn++}}
+  for(let i=0;i<S*S;i++)dst[i]*=wg[i];
+  return gn?g/gn:0;
+}
+// берём лучший стоп-кадр, накопленный сканером (до 3 с ждём остановившегося человека); иначе абстракция
 async function capture(){
   if(hasCam&&cam.videoWidth){
-    const crop=await findPerson(6);
-    if(!crop){abstractField();return 'abstract'}
-    sx.save();sx.translate(S,0);sx.scale(-1,1);
-    sx.drawImage(cam,crop[0],crop[1],crop[2],crop[2],0,0,S,S);sx.restore();
-    const d=sx.getImageData(0,0,S,S).data,h=new Uint32Array(256),wg=new Float32Array(S*S);
-    const hm=crop.length>3,k=S/crop[2],eu=hm?S-(crop[3]-crop[0])*k:S/2,ev=hm?(crop[4]-crop[1])*k:S/2,ra=hm?crop[5]*k:1e9,rb=hm?crop[6]*k:1e9;
-    let n=0;
-    for(let y=0;y<S;y++)for(let x=0;x<S;x++){
-      const i=y*S+x,v=(d[i*4]*77+d[i*4+1]*150+d[i*4+2]*29)>>8,dd=Math.hypot((x-eu)/ra,(y-ev)/rb);
-      lum[i]=v;wg[i]=.18+.82*clamp((1-dd)/.35,0,1);
-      if(dd<1){h[v]++;n++}
+    const t0=performance.now();
+    for(;;){
+      const sn=fresh(bestSnap,15000)?bestSnap:null;
+      if(sn){bestSnap=looseSnap=null;lum.set(sn.lum);return 'portrait'}
+      if(performance.now()-t0>3000)break;
+      await sleep(150);
     }
-    let a=0,lo=0,hi=255;
-    for(;lo<255&&(a+=h[lo])<n*.03;lo++);
-    a=0;for(;hi>0&&(a+=h[hi])<n*.03;hi--);
-    const rg=Math.max(hi-lo,20);
-    for(let i=0;i<S*S;i++)lum[i]=clamp((lum[i]-lo)/rg,0,1)*wg[i];
-  }else{
-    const bx=.35+Math.random()*.3,by=.4+Math.random()*.2;
-    for(let y=0;y<S;y++)for(let x=0;x<S;x++){
-      lum[y*S+x]=Math.max(0,1-Math.hypot(x/S-bx,y/S-by)*3.2)+(Math.hypot(x/S-.5,y/S-.78)<.12?.8:0);
-    }
+    if(fresh(looseSnap,6000)){lum.set(looseSnap.lum);bestSnap=looseSnap=null;return 'portrait'}
+    abstractField();return 'abstract';
+  }
+  const bx=.35+Math.random()*.3,by=.4+Math.random()*.2;
+  for(let y=0;y<S;y++)for(let x=0;x<S;x++){
+    lum[y*S+x]=Math.max(0,1-Math.hypot(x/S-bx,y/S-by)*3.2)+(Math.hypot(x/S-.5,y/S-.78)<.12?.8:0);
   }
   return 'portrait';
 }
@@ -286,18 +337,15 @@ function loop(now){
     if(!done&&spawn(mode==='abstract'?3:Math.round(40+500*Math.pow(1-gate/(gate0||1),2)),9,now))done=true;
     if(done&&!active.length){state='hold';holdT=now+4000;pushDrawn()}
   }else if(state==='hold'&&now>holdT)morph(true);
-  if(mode==='abstract'&&(state==='grow'||state==='hold')&&!polling&&now>nextPoll){
-    nextPoll=now+1500;polling=true;
-    findPerson(1).then(c=>{polling=false;if(c&&mode==='abstract'&&(state==='grow'||state==='hold'))morph(true)}).catch(()=>{polling=false});
-  }
+  if(mode==='abstract'&&(state==='grow'||state==='hold')&&now>nextPoll){nextPoll=now+1000;if(fresh(bestSnap,15000))morph(true)}
   animate(dt);
   if(stripDirty)drawStrip(now);
   requestAnimationFrame(loop);
 }
 async function start(){
   try{
-    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:640,height:480},audio:false});
-    cam.srcObject=s;await cam.play();hasCam=true;
+    const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:1280},height:{ideal:720}},audio:false});
+    cam.srcObject=s;await cam.play();hasCam=true;initVJ();setInterval(scan,250);
   }catch(e){
     msg.textContent='Камера недоступна — демо-режим. Откройте страницу в браузере и разрешите камеру.';
     setTimeout(()=>msg.textContent='',6000);
