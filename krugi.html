@@ -27,7 +27,7 @@ const sx=sc.getContext('2d',{willReadFrequently:true});
 let lum=new Float32Array(S*S).fill(.5),hasCam=false,invert=false,contrast=1.6,detail=1.2,ready=false;
 let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
 let W,H,dpr,cx,cy,R,CELL=14,grid,gw,gh,big,active=[],state='wait',holdT,fails,gate,gateFails,done,epoch=0,mode='portrait',cycleStart=0,cycleT=10000,gate0=0,nextPoll=0,polling=false;
-let stripN,stripD,safeTop=0,slots=[],history=[],nextSlot=0,curSlot=-1,anim=null,stripDirty=true;
+let safeTop=0,thumbs=[],history=[],stripDirty=true;
 const rMin=1.4,rDark=()=>R*.1,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const STY=Array.from({length:12},(_,i)=>`rgba(255,255,255,${(.5+.45*i/11).toFixed(2)})`);
 const aIdx=b=>Math.round(clamp(b,0,1)*11);
@@ -37,19 +37,16 @@ function resize(){
   dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;
   const p=document.createElement('div');p.style.cssText='position:fixed;top:0;padding-top:env(safe-area-inset-top,0px)';
   document.body.appendChild(p);safeTop=p.offsetHeight;p.remove();
-  stripN=clamp(Math.round(W/110),4,12);stripD=W/stripN;
-  const top=safeTop+stripD,avail=H-top;
-  R=Math.min(W,avail)/2-1;cx=W/2;cy=top+avail/2;
+  R=Math.min(W,H)/2-1;cx=W/2;cy=H/2;
   for(const c of [art,dyn]){c.width=W*dpr;c.height=H*dpr;c.style.width=W+'px';c.style.height=H+'px'}
-  strip.width=W*dpr;strip.height=stripD*dpr;strip.style.width=W+'px';strip.style.height=stripD+'px';strip.style.top=safeTop+'px';
-  slots=new Array(stripN).fill(null);const h=history.slice(-stripN);h.forEach((c,i)=>slots[i]=c);
-  nextSlot=h.length%stripN;curSlot=h.length?h.length-1:-1;stripDirty=true;
+  strip.width=W*dpr;strip.height=H*dpr;strip.style.width=W+'px';strip.style.height=H+'px';strip.style.top='0px';
+  thumbs=[];for(const im of history)placeThumb(im,-1e9);stripDirty=true;
   reset();
 }
 function reset(){
   epoch++;
   for(const c of [actx,dctx]){c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);c.lineWidth=1}
-  initStruct();active=[];fails=0;gateFails=0;done=false;gate=gate0=R*.7;cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000;
+  initStruct();active=[];fails=0;gateFails=0;done=false;gate=gate0=R*.7;cycleStart=performance.now();cycleT=mode==='abstract'?70000:6000;
   actx.strokeStyle=STY[0];circ(actx,cx,cy,R,0);
   state=ready?'grow':'wait';
 }
@@ -125,31 +122,38 @@ async function capture(){
       lum[y*S+x]=Math.max(0,1-Math.hypot(x/S-bx,y/S-by)*3.2)+(Math.hypot(x/S-.5,y/S-.78)<.12?.8:0);
     }
   }
-  pushShot();return 'portrait';
+  return 'portrait';
 }
-function pushShot(){
-  const c=document.createElement('canvas');c.width=c.height=S;
-  const g=c.getContext('2d'),im=g.createImageData(S,S);
-  for(let i=0;i<S*S;i++){const v=clamp(lum[i],0,1)*255;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}
-  g.putImageData(im,0,0);
-  history.push(c);if(history.length>12)history.shift();
-  slots[nextSlot]=c;curSlot=nextSlot;anim={slot:curSlot,t0:performance.now()};
-  nextSlot=(nextSlot+1)%stripN;stripDirty=true;
+const GAP=4;
+// превью того, что нарисовано, раскладываются по свободному полю вокруг главного круга
+function freeR(x,y){
+  let r=Math.min(x,W-x,y,H-y,Math.hypot(x-cx,y-cy)-R-GAP);
+  for(const t of thumbs)r=Math.min(r,Math.hypot(x-t.x,y-t.y)-t.r-GAP);
+  return r;
+}
+function placeThumb(img,t0){
+  const m=Math.min(W,H),maxT=m*.2,minT=m*.04;let bx=0,by=0,br=0;
+  for(let i=0;i<500;i++){const x=Math.random()*W,y=Math.random()*H,r=freeR(x,y);if(r>br){br=r;bx=x;by=y}}
+  if(br>=minT){thumbs.push({img,x:bx,y:by,r:Math.min(br,maxT*(.55+.45*Math.random())),t0});return}
+  const o=thumbs.shift();if(o)thumbs.push({img,x:o.x,y:o.y,r:o.r,t0});
+}
+function pushDrawn(){
+  const c=document.createElement('canvas');c.width=c.height=256;
+  const g=c.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,256,256);g.imageSmoothingQuality='high';
+  g.drawImage(art,(cx-R)*dpr,(cy-R)*dpr,2*R*dpr,2*R*dpr,0,0,256,256);
+  history.push(c);if(history.length>80)history.shift();
+  placeThumb(c,performance.now());stripDirty=true;
 }
 function drawStrip(now){
-  let animating=false;const d=stripD;
-  sctx.setTransform(dpr,0,0,dpr,0,0);sctx.clearRect(0,0,W,d);sctx.lineWidth=1;
-  for(let i=0;i<stripN;i++){
-    const x=d*(i+.5),y=d/2;let rr=d/2-2;
-    if(anim&&anim.slot===i){const p=clamp((now-anim.t0)/500,0,1);rr*=1-Math.pow(1-p,3);if(p<1)animating=true}
-    sctx.beginPath();sctx.arc(x,y,rr,0,6.2832);
-    if(slots[i]){
-      sctx.save();sctx.clip();sctx.globalAlpha=i===curSlot?1:.6;
-      sctx.drawImage(slots[i],x-rr,y-rr,2*rr,2*rr);sctx.restore();
-      sctx.beginPath();sctx.arc(x,y,rr,0,6.2832);
-      sctx.strokeStyle=i===curSlot?'#fff':'rgba(255,255,255,.5)';
-    }else sctx.strokeStyle='rgba(255,255,255,.2)';
-    sctx.stroke();
+  let animating=false;
+  sctx.setTransform(dpr,0,0,dpr,0,0);sctx.clearRect(0,0,W,H);sctx.lineWidth=1;
+  for(const t of thumbs){
+    const p=clamp((now-t.t0)/700,0,1),e=1-Math.pow(1-p,3),rr=t.r*e;
+    if(p<1)animating=true;
+    if(rr<1)continue;
+    sctx.save();sctx.beginPath();sctx.arc(t.x,t.y,rr,0,6.2832);sctx.clip();
+    sctx.globalAlpha=e;sctx.drawImage(t.img,t.x-rr,t.y-rr,2*rr,2*rr);sctx.restore();
+    sctx.beginPath();sctx.arc(t.x,t.y,rr,0,6.2832);sctx.strokeStyle='rgba(255,255,255,'+(.55*e).toFixed(2)+')';sctx.stroke();
   }
   stripDirty=animating;
 }
@@ -192,12 +196,12 @@ function make(x,y,r0,b){
   const c={x:px,y:py,r,nx,ny,a:aIdx(bright(px,py))};
   insert(c);
   if(r<3)circ(actx,px,py,r,c.a);
-  else active.push({c,p:0,dur:(.3+r/R*1.6)*(mode==='abstract'?4:1),dir:1,delay:0});
+  else active.push({c,p:0,dur:Math.min(.22*Math.exp(7*r/R),9)*(mode==='abstract'?3:.4),dir:1,delay:0});
 }
 function spawn(maxN,budget,now){
   const t0=performance.now(),f=(now-cycleStart)/cycleT,abs=mode==='abstract';let made=0;
   if(f>=1)return true;
-  const tg=f<.7?gate0*Math.pow(1-f/.7,2):0;if(gate>tg)gate=tg;
+  const tg=f<.7?gate0*Math.exp(-5*f):0;if(gate>tg)gate=tg;
   while(made<maxN&&performance.now()-t0<budget){
     for(let k=0;k<40;k++){
       const a=Math.random()*6.2832,d=Math.sqrt(Math.random())*R,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d;
@@ -218,7 +222,7 @@ function animate(dt){
     if(o.delay>0)o.delay-=dt/1000;
     else{o.p+=o.dir*dt/1000/o.dur;if(o.dir>0?o.p>=1:o.p<=0)fin=true}
     if(fin){if(o.dir>0)circ(actx,c.x,c.y,c.r,c.a);active[i]=active[active.length-1];active.pop();continue}
-    const p=clamp(o.p,0,1),te=1-Math.pow(1-p,3),k=c.r*(1-te);
+    const p=clamp(o.p,0,1),te=p*p*(3-2*p),k=c.r*(1-te);
     dctx.strokeStyle=STY[c.a];dctx.beginPath();dctx.arc(c.x-c.nx*k,c.y-c.ny*k,c.r*te,0,6.2832);dctx.stroke();
   }
 }
@@ -238,7 +242,7 @@ function transform(){
     if(keep){c.a=aIdx(b);insert(c);circ(actx,c.x,c.y,c.r,c.a)}
     else if(c.r>=3&&retr<2500){retr++;active.push({c,p:1,dur:.25+c.r/R,dir:-1,delay:Math.random()*.6})}
   }
-  gate=gate0=R*.25;gateFails=0;fails=0;done=false;cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000;
+  gate=gate0=R*.25;gateFails=0;fails=0;done=false;cycleStart=performance.now();cycleT=mode==='abstract'?70000:6000;
 }
 async function morph(newShot){
   const my=epoch;state='wait';
@@ -250,8 +254,8 @@ let last=performance.now();
 function loop(now){
   const dt=Math.min(now-last,60);last=now;
   if(state==='grow'){
-    if(!done&&spawn(mode==='abstract'?3:90,9,now))done=true;
-    if(done&&!active.length){state='hold';holdT=now+(mode==='abstract'?2000:3000)}
+    if(!done&&spawn(mode==='abstract'?3:Math.round(40+500*Math.pow(1-gate/(gate0||1),2)),9,now))done=true;
+    if(done&&!active.length){state='hold';holdT=now+4000;pushDrawn()}
   }else if(state==='hold'&&now>holdT)morph(true);
   if(mode==='abstract'&&(state==='grow'||state==='hold')&&!polling&&now>nextPoll){
     nextPoll=now+1500;polling=true;
@@ -269,7 +273,7 @@ async function start(){
     msg.textContent='Камера недоступна — демо-режим. Откройте страницу в браузере и разрешите камеру.';
     setTimeout(()=>msg.textContent='',6000);
   }
-  mode=await capture();ready=true;if(state==='wait'){state='grow';cycleStart=performance.now();cycleT=mode==='abstract'?70000:10000}
+  mode=await capture();ready=true;if(state==='wait'){state='grow';cycleStart=performance.now();cycleT=mode==='abstract'?70000:6000}
 }
 addEventListener('resize',resize);
 resize();start();requestAnimationFrame(loop);
