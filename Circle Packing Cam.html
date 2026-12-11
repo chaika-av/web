@@ -37,7 +37,7 @@ let lum=new Float32Array(S*S).fill(.5),hasCam=false,invert=false,contrast=1.6,de
 let faceDet=null;try{if('FaceDetector' in window)faceDet=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}
 let W,H,dpr,cx,cy,R,CELL=14,grid,gw,gh,big,active=[],state='wait',holdT,fails,gate,gateFails,done,epoch=0;
 let stripN,stripD,safeTop=0,slots=[],history=[],nextSlot=0,curSlot=-1,anim=null,stripDirty=true;
-const rMin=1.15,rDark=()=>R*.14,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const rMin=1.15,rDark=()=>R*.1,sleep=ms=>new Promise(r=>setTimeout(r,ms)),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 const STY=Array.from({length:12},(_,i)=>`rgba(255,255,255,${(.5+.45*i/11).toFixed(2)})`);
 const aIdx=b=>Math.round(clamp(b,0,1)*11);
 const minRof=b=>rMin+Math.pow(1-b,1.6*detail)*rDark();
@@ -159,11 +159,19 @@ function maxR(px,py,minR){
   return r;
 }
 // круг вырастает из точки касания с родителем: центр = P - n*r*(1-t), радиус = r*t
-function make(x,y,r,b){
-  const d=Math.hypot(x-lc.x,y-lc.y)||1e-6,tx=lc.x+(x-lc.x)/d*lc.r,ty=lc.y+(y-lc.y)/d*lc.r,l=Math.hypot(x-tx,y-ty)||1e-6;
-  const c={x,y,r,nx:(x-tx)/l,ny:(y-ty)/l,a:aIdx(b)};
+function ok(px,py,s){return maxR(px,py,s-.02)>=s-.02}
+// круг касается родителя в точке T и растёт вдоль нормали, пока не упрётся во второго соседа (как в фрактале Аполлония)
+function make(x,y,r0,b){
+  const L=lc,d=Math.hypot(x-L.x,y-L.y)||1e-6,inside=d<L.r,
+    tx=L.x+(x-L.x)/d*L.r,ty=L.y+(y-L.y)/d*L.r,l=Math.hypot(x-tx,y-ty)||1e-6,
+    nx=(x-tx)/l,ny=(y-ty)/l,cap=inside?L.r*.5:R;
+  let s=Math.min(l,cap);
+  if(s>=4&&cap>s+.5){let lo=s,hi=cap;for(let i=0;i<9;i++){const m=(lo+hi)/2;if(ok(tx+nx*m,ty+ny*m,m))lo=m;else hi=m}s=lo}
+  const px=tx+nx*s,py=ty+ny*s,r=s-.25;
+  if(r<rMin)return;
+  const c={x:px,y:py,r,nx,ny,a:aIdx(bright(px,py))};
   insert(c);
-  if(r<3)circ(actx,x,y,r,c.a);
+  if(r<3)circ(actx,px,py,r,c.a);
   else active.push({c,p:0,dur:.3+r/R*1.6,dir:1,delay:0});
 }
 function spawn(maxN,budget){
@@ -172,7 +180,7 @@ function spawn(maxN,budget){
     for(let k=0;k<40;k++){
       const a=Math.random()*6.2832,d=Math.sqrt(Math.random())*R,x=cx+Math.cos(a)*d,y=cy+Math.sin(a)*d;
       const b=bright(x,y),minR=Math.max(gate,minRof(b)),r=maxR(x,y,minR);
-      if(r>=minR&&r>=rMin){make(x,y,r-.25,b);made++;fails=0;gateFails=0}else{fails++;gateFails++}
+      if(r>=minR&&r>=rMin){make(x,y,r,b);made++;fails=0;gateFails=0}else{fails++;gateFails++}
     }
     if(gate>0&&gateFails>350){gate*=.86;if(gate<rMin*1.5)gate=0;gateFails=0}
     if(gate===0&&fails>9000)return true;
