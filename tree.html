@@ -94,10 +94,10 @@ const setFont=(c,bold,med)=>{
 };
 const put=(c,x,y,s,col,a)=>{c.globalAlpha=a;c.fillStyle=col;c.fillText(s,ox+(x+0.5)*cw,(y+0.5)*ch)};
 
-const NT=6,TB=[0.3,0.46,0.62,0.76,0.89,1];
+const NT=4,TB=[0.4,0.62,0.82,1];
 function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(NT-1,Math.floor(u*NT));return[k,u*NT-k]}
 function half(y){if(mode===1){if(y<apexY||y>ringY-1)return -1;return ringRx*(y-apexY)/(ringY-apexY)+0.3}
-  const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.5+0.5*Math.pow(v,0.9))+0.6}
+  const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.3+0.7*Math.pow(v,0.9))+0.6}
 
 const DISC=[...new Set(`2D-анимация
 3Д-технологии
@@ -425,9 +425,21 @@ function build(){
     put(t,x,botY+r,hash(x,r,2)>0.5?'#':'H',`hsl(25 45% ${14+L*28}%)`,1);occ.add((botY+r)*1000+x);
   }
   // snow ground
-  for(let r=0;r<3;r++){const gw=R*(1.7-r*0.25);
+  if(!silver)for(let r=0;r<3;r++){const gw=R*(1.7-r*0.25);
     for(let x=Math.round(cx-gw);x<=Math.round(cx+gw);x++){const e=1-Math.abs(x-cx)/gw;if(hash(x,r,3)>e*1.2)continue;
       put(t,x,botY+(silver?1:4)+r,[':','.','~'][Math.floor(hash(x,r,5)*3)],'#cfe3ff',0.25+0.5*e)}}
+  if(silver&&mode===0){ // static drift of snow under the tree, down to the bottom edge
+    for(let x=0;x<COLS;x++){
+      const top=botY+1.6+Math.sin(x*0.33)*0.7+Math.sin(x*0.11+1)*1.1;
+      for(let y=botY+1;y<ROWS;y++){
+        const d=y-top,h=hash(x,y,11);let c,a;
+        if(d<-0.6){if(h<0.1){c='.';a=0.35}else continue}
+        else if(d<0.9){c=h<0.5?'~':':';a=0.85}
+        else{c=['*','.',':','·','+','*'][Math.floor(h*6)];a=0.42+0.4*hash(x,y,12)}
+        put(t,x,y,c,'#e4edff',a);
+      }
+    }
+  }
   // gifts
   if(mode===0&&!silver)for(const[bx,w,c1,c2]of[[Math.round(cx)-9,6,'#d8343b','#ffd24a'],[Math.round(cx)+5,5,'#2f7fd1','#ff8bd1']])
     for(let r=0;r<3;r++)for(let i=0;i<w;i++){const rib=r===1||i===Math.floor(w/2);
@@ -589,7 +601,7 @@ function buildFrame(t){
 }
 
 function geo(){ // vertical layout; the silver tree stands on the floor, so it is taller
-  cx=COLS/2;topY=8;botY=ROWS-(silver?1:11);R=Math.min((botY-topY)*0.8,COLS*0.49);ringY=botY-3;apexY=topY+(mode?12:7);ringRx=R*0.9;
+  cx=COLS/2;topY=8;botY=silver?ROWS-Math.max(5,Math.ceil(70/ch)+1):ROWS-11;R=Math.min((botY-topY)*0.8,COLS*0.49);ringY=botY-3;apexY=topY+(mode?12:7);ringRx=R*0.9;
 }
 function resize(){
   dpr=Math.min(devicePixelRatio||1,2);W=Math.max(1,cv.clientWidth||innerWidth);H=Math.max(1,cv.clientHeight||innerHeight);
@@ -693,7 +705,7 @@ function baseBall(cells,cxb,cyb,rxb){ // one big lower ball of snowflakes
   for(const k of[-0.3,0.3])setC(cells,cxb,cyb+k*ryb,'o');
 }
 function flush(cells){
-  setFont(ctx,true);ctx.shadowColor='#8fe9ff';ctx.shadowBlur=ch*0.5;
+  setFont(ctx,true);ctx.shadowBlur=0;
   for(const[k,v]of cells){
     const x=k%1000,y=(k/1000)|0,c=Array.isArray(v)?v[0]:v,col=Array.isArray(v)?v[1]:'#8fe9ff';
     ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(ox+x*cw,y*ch,cw+0.5,ch+0.5);
