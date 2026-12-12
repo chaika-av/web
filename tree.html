@@ -94,10 +94,10 @@ const setFont=(c,bold,med)=>{
 };
 const put=(c,x,y,s,col,a)=>{c.globalAlpha=a;c.fillStyle=col;c.fillText(s,ox+(x+0.5)*cw,(y+0.5)*ch)};
 
-const NT=4,TB=[0.4,0.62,0.82,1];
+const NT=4,TB=[0.4,0.62,0.82,1]; // four steps
 function tier(y){const u=(y-topY)/(botY-topY),k=Math.min(NT-1,Math.floor(u*NT));return[k,u*NT-k]}
 function half(y){if(mode===1){if(y<apexY||y>ringY-1)return -1;return ringRx*(y-apexY)/(ringY-apexY)+0.3}
-  const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return R*TB[k]*(0.3+0.7*Math.pow(v,0.9))+0.6}
+  const u=(y-topY)/(botY-topY);if(u<0||u>1)return -1;const[k,v]=tier(y);return Math.min(R,1.2*R*TB[k]*(0.3+0.7*Math.pow(v,0.9)))+0.6} // 20% wider than the first four-step version, never wider than the screen
 
 const DISC=[...new Set(`2D-анимация
 3Д-технологии
@@ -689,25 +689,26 @@ function ellipseOutline(cells,cxe,cye,a,b,star){ // outline of an ellipse (a, b:
     setC(cells,x,y,c);
   }
 }
-function headBox(cells,cxh,top,HW,hh){ // round head with the face of a happy smiley: squinting arc eyes, wide open grin with teeth
+function headBox(cells,cxh,top,HW,hh){ // round head of snowflakes: happy arc eyes and a closed smile, also snowflakes
   const a=(HW-1)/2,b=(hh-1)/2;ellipseOutline(cells,cxh,top+b,a,b,true);
+  const S=(x,y)=>setC(cells,x,y,'*','#ffffff');
   const ey=Math.round(top+b*0.62),ex=Math.max(2,Math.round(a*0.45));
-  setC(cells,cxh-ex-1,ey,'/');setC(cells,cxh-ex,ey,'\\');setC(cells,cxh+ex,ey,'/');setC(cells,cxh+ex+1,ey,'\\');
-  const m=Math.max(2,Math.round(a*0.5)),my=Math.round(top+b*1.4); // closed smile
-  setC(cells,cxh-m,my,'\\');for(let x=cxh-m+1;x<=cxh+m-1;x++)setC(cells,x,my,'_');setC(cells,cxh+m,my,'/');
+  for(const sx of[-1,1]){const x=cxh+sx*ex;S(x-1,ey+1);S(x,ey);S(x+1,ey+1)}
+  const m=Math.max(3,Math.round(a*0.55)),my=Math.round(top+b*1.55);
+  for(let x=-m;x<=m;x++)S(cxh+x,my-Math.round(1.6*Math.pow(x/m,2)));
 }
 function snowBody(cells,cxc,cyc,rxc){ // one round body of snowflakes with buttons
   const ryc=rxc*cw/ch;ellipseOutline(cells,cxc,cyc,rxc,ryc,true);
-  for(const k of[-0.45,0,0.45])setC(cells,cxc,cyc+k*ryc,'o');
+  for(const k of[-0.45,0,0.45])setC(cells,cxc,cyc+k*ryc,'*','#ffffff');
 }
 function baseBall(cells,cxb,cyb,rxb){ // one big lower ball of snowflakes
   const ryb=rxb*cw/ch;ellipseOutline(cells,cxb,cyb,rxb,ryb,true);
-  for(const k of[-0.3,0.3])setC(cells,cxb,cyb+k*ryb,'o');
+  for(const k of[-0.3,0.3])setC(cells,cxb,cyb+k*ryb,'*','#ffffff');
 }
 function flush(cells){
   setFont(ctx,true);ctx.shadowBlur=0;
   for(const[k,v]of cells){
-    const x=k%1000,y=(k/1000)|0,c=Array.isArray(v)?v[0]:v,col=Array.isArray(v)?v[1]:'#8fe9ff';
+    const x=k%1000,y=(k/1000)|0,c=Array.isArray(v)?v[0]:v,col=Array.isArray(v)?v[1]:'#ffffff';
     ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(ox+x*cw,y*ch,cw+0.5,ch+0.5);
     put(ctx,x,y,c,col,0.95);
   }
