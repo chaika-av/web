@@ -753,7 +753,7 @@ function drawPose(pts){ // snowman of snowflakes: round head, round body, one bi
   const hx=Math.round(V(0)?nose[0]:(S1[0]+S2[0])/2);
   const top=Math.round(Math.min((V(0)?nose[1]:shY-hh)-hh/2,shY-hh-1));
   headBox(cells,hx,top,HW,hh);
-  const cxc=(S1[0]+S2[0])/2,rxc=Math.max(HW*0.74,sw*0.56),ryc=rxc*cw/ch,cyc=top+hh-1+ryc-1;
+  const cxc=(S1[0]+S2[0])/2,rxc=Math.max(HW*0.55,sw*0.42),ryc=rxc*cw/ch,cyc=top+hh-1+ryc-1;
   snowBody(cells,cxc,cyc,rxc);
   const arm=(a,b,c)=>{
     if(!V(b))return;const S=pts[a],side=S[0]<cxc?-1:1,sx=cxc+side*rxc*0.92,sy=cyc-ryc*0.25;
@@ -761,7 +761,7 @@ function drawPose(pts){ // snowman of snowflakes: round head, round body, one bi
     if(V(c))starLine(cells,e[0],e[1],e[0]+pts[c][0]-pts[b][0],e[1]+pts[c][1]-pts[b][1]);
   };
   arm(11,13,15);arm(12,14,16);
-  const hipsOk=V(23)&&V(24),cxb=hipsOk?(pts[23][0]+pts[24][0])/2:cxc,rxb=rxc*1.15,ryb=rxb*cw/ch,cyb=cyc+ryc+ryb-1.5;
+  const hipsOk=V(23)&&V(24),cxb=hipsOk?(pts[23][0]+pts[24][0])/2:cxc,rxb=rxc*1.1,ryb=rxb*cw/ch,cyb=cyc+ryc+ryb-1.5;
   baseBall(cells,cxb,cyb,rxb);
   flush(cells);
 }
@@ -810,13 +810,13 @@ function drawFigure(v){ // silhouette-only fallback: the same snowman of snowfla
   const[cxp,minY,maxY,lx,ly,rx,ry,fl,fr]=v.map(Math.round);
   const h=maxY-minY+1,hh=Math.max(6,Math.round(h*0.24)),HW=Math.max(9,Math.round(hh*1.65)|1),cells=new Map();
   headBox(cells,cxp,minY,HW,hh);
-  const rxc=HW*0.78,ryc=rxc*cw/ch,cyc=minY+hh-1+ryc-1;
+  const rxc=HW*0.58,ryc=rxc*cw/ch,cyc=minY+hh-1+ryc-1;
   snowBody(cells,cxp,cyc,rxc);
   const sy=cyc-ryc*0.25;let hlx=cxp-rxc-3,hly=cyc+ryc*0.3,hrx=cxp+rxc+3,hry=hly;
   if(cxp-lx>rxc+1){hlx=lx;hly=Math.max(minY+1,ly)}
   if(rx-cxp>rxc+1){hrx=rx;hry=Math.max(minY+1,ry)}
   starLine(cells,cxp-rxc*0.92,sy,hlx,hly);starLine(cells,cxp+rxc*0.92,sy,hrx,hry);
-  const rxb=rxc*1.15,ryb=rxb*cw/ch;baseBall(cells,cxp,cyc+ryc+ryb-1.5,rxb);
+  const rxb=rxc*1.1,ryb=rxb*cw/ch;baseBall(cells,cxp,cyc+ryc+ryb-1.5,rxb);
   flush(cells);
 }
 function drawPeople(){
