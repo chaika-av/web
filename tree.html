@@ -47,7 +47,7 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:calc(env(safe-area-inset-top,0px) + 2em);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
 #timer[data-s="C"] .cC{width:13em;height:19em}
 #timer[data-s="C"] .wh{left:-8em}
-#timer[data-s="D"] .cC{width:7em;height:6.2em;margin-bottom:-.8em}
+#timer[data-s="D"] .cC{width:7em;height:6.2em;margin-bottom:-3.2em}
 #timer[data-s="D"] .wh{left:3.5em}
 #bar{transition:opacity .6s;position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:10;display:flex;gap:8px}
 #bar.idle{opacity:0;pointer-events:none}
@@ -686,25 +686,24 @@ function ellipseOutline(cells,cxe,cye,a,b,star,scale=1){ // outline of an ellips
     setC(cells,x,y,c);
   }
 }
-function headBox(cells,cxh,top,HW,hh){ // emoji-like face drawn entirely from snowflake stars
+function headBox(cells,cxh,top,HW,hh){ // rounded ASCII-style smiley, built from snowflake stars
   const a=(HW-1)/2,b=(hh-1)/2,faceScale=Math.max(0.38,Math.min(0.78,HW/18));
+  // Round outer contour, like the reference image.
   ellipseOutline(cells,cxh,top+b,a,b,true,0.78);
-  const S=(x,y)=>setC(cells,x,y,'*','#ffffff',faceScale);
+  const S=(x,y,scale=faceScale)=>setC(cells,x,y,'*','#ffffff',scale);
   const mid=Math.round(top+b);
-  // Two short vertical star columns form the eyes, like the reference smiley.
-  const eyeDX=Math.max(1,Math.round(a*0.36));
-  const eyeTop=Math.round(mid-b*0.43), eyeStep=Math.max(1,Math.round(b*0.19));
-  for(let j=0;j<3;j++){
-    S(cxh-eyeDX,eyeTop+j*eyeStep);
-    S(cxh+eyeDX,eyeTop+j*eyeStep);
-  }
-  // A broad U-shaped smile made from a continuous row of stars.
-  const rx=Math.max(2,a*0.44), ry=Math.max(1,b*0.34), seen=new Set();
-  for(let i=0;i<=24;i++){
-    const t=-1+i/12, x=Math.round(cxh+t*rx);
-    const y=Math.round(mid+b*0.04+ry*(1-t*t));
+  // Two oversized star glyphs: one asterisk per eye, enlarged rather than built from clusters.
+  const eyeDX=Math.max(2,Math.round(a*0.36));
+  const eyeY=Math.round(mid-b*0.30);
+  const eyeScale=Math.min(2.15,Math.max(1.35,faceScale*2.65));
+  for(const side of [-1,1]) S(cxh+side*eyeDX,eyeY,eyeScale);
+  // Smaller, shallower curved smile, centered in the lower half of the face.
+  const rx=Math.max(2,a*0.32), ry=Math.max(1,b*0.20), seen=new Set();
+  for(let i=0;i<=20;i++){
+    const t=-1+i/10, x=Math.round(cxh+t*rx);
+    const y=Math.round(mid+b*0.12+ry*(1-t*t));
     const key=x+','+y;
-    if(!seen.has(key)){S(x,y);seen.add(key)}
+    if(!seen.has(key)){S(x,y,faceScale*0.92);seen.add(key)}
   }
 }
 function snowBody(cells,cxc,cyc,rxc){ // one round body of snowflakes with buttons
