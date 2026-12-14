@@ -699,7 +699,7 @@ function headBox(cells,cxh,top,HW,hh){ // emoji-like face drawn entirely from sn
     S(cxh+eyeDX,eyeTop+j*eyeStep);
   }
   // A broad U-shaped smile made from a continuous row of stars.
-  const rx=Math.max(2,a*0.62), ry=Math.max(1,b*0.48), seen=new Set();
+  const rx=Math.max(2,a*0.44), ry=Math.max(1,b*0.34), seen=new Set();
   for(let i=0;i<=24;i++){
     const t=-1+i/12, x=Math.round(cxh+t*rx);
     const y=Math.round(mid+b*0.04+ry*(1-t*t));
