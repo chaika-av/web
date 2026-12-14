@@ -13,7 +13,7 @@ body{height:100%;margin:0;background:var(--bg);overflow:hidden}
 canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;display:block}
 #timer{--c1:#19ff3d;--c3:#2a4bff;position:fixed;inset:0;z-index:5;pointer-events:none;box-sizing:border-box;padding:calc(3vh + env(safe-area-inset-top,0px)) 0 0;overflow:hidden;background:rgba(7,11,20,.34);font-family:"TT Drugs","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-weight:500;font-size:min(30vw,17vh);line-height:.95;letter-spacing:-.045em;font-variant-numeric:tabular-nums;transition:opacity .4s,visibility .4s}
 #timer.off{opacity:0;visibility:hidden}
-#timer .heading{position:absolute;top:calc(10px + env(safe-area-inset-top,0px));left:14px;z-index:2;font:500 clamp(11px,2.4vw,16px)/1.2 "TT Drugs","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:.04em;text-transform:lowercase;color:#fff;text-align:left;text-shadow:0 1px 8px rgba(0,0,0,.7);opacity:.9}
+#timer .heading{position:absolute;top:env(safe-area-inset-top,0px);left:env(safe-area-inset-left,0px);z-index:2;font:500 var(--tf,7px)/1.5 "TT Drugs","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:0;text-transform:none;color:#fff;text-align:left;text-shadow:0 1px 8px rgba(0,0,0,.7);opacity:.9}
 #timer .ln{display:flex;white-space:nowrap;margin-left:-1.5vw;transition:color 1.2s}
 #timer .l1{color:var(--c1)}
 #timer .l2{color:var(--c3)}
@@ -42,9 +42,9 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .sp{position:absolute;left:0;top:0;height:1.5em;margin-top:-.75em;white-space:nowrap;transform-origin:0 50%;transition:opacity .6s}
 #timer .cC .lab{position:absolute;left:15.6em;top:50%;transform:translateY(-50%)}
 #timer[data-s="B"],#timer[data-s="C"],#timer[data-s="D"]{background:none}
-#timer[data-s="B"] .sB{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:1.6em 0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="B"] .sB{inset:auto;left:env(safe-area-inset-left,0px);top:calc(env(safe-area-inset-top,0px) + 2em);grid-template-columns:auto;gap:1.6em 0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
 #timer[data-s="B"] .col{width:11em}
-#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:env(safe-area-inset-top,0px);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:calc(env(safe-area-inset-top,0px) + 2em);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
 #timer[data-s="C"] .cC{width:13em;height:19em}
 #timer[data-s="C"] .wh{left:-8em}
 #timer[data-s="D"] .cC{width:7em;height:6.2em;margin-bottom:-.8em}
@@ -62,7 +62,7 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 <body>
 <canvas id="c" aria-label="Ёлка из символов с гирляндой B &amp; D 2027 и силуэтами людей из камеры"></canvas>
 <div id="timer" role="timer" aria-label="Таймер до Нового года">
-<div class="heading">до нового года</div>
+<div class="heading">До Нового года осталось:</div>
 <div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3"></div><div class="ln l4"></div></div>
 <div class="sB"></div>
 <div class="sC"></div>
@@ -690,10 +690,10 @@ function headBox(cells,cxh,top,HW,hh){ // transparent snowflake head; smaller fa
   const a=(HW-1)/2,b=(hh-1)/2,faceScale=Math.max(0.38,Math.min(0.78,HW/18));
   ellipseOutline(cells,cxh,top+b,a,b,true,0.78);
   const S=(x,y)=>setC(cells,x,y,'*','#ffffff',faceScale);
-  // Three star-shaped eyes across the upper face; restore a small nose and smile below.
+  // Initial snowman face: two star eyes, a small nose and a curved smile.
   const mid=Math.round(top+b);
   const eyeY=Math.round(top+b*0.48), eyeDX=Math.max(1,Math.round(a*0.42));
-  S(cxh-eyeDX,eyeY);S(cxh,eyeY);S(cxh+eyeDX,eyeY);
+  S(cxh-eyeDX,eyeY);S(cxh+eyeDX,eyeY);
   setC(cells,cxh,mid+Math.max(1,Math.round(b*0.12)),'•','#ffffff',faceScale*0.78);
   setC(cells,cxh,Math.round(top+hh*0.78),'⌣','#ffffff',faceScale*0.95);
 }
