@@ -11,9 +11,8 @@
 html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
 body{height:100%;margin:0;background:var(--bg);overflow:hidden}
 canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;display:block}
-#timer{--c1:#19ff3d;--c3:#2a4bff;position:fixed;inset:0;z-index:5;pointer-events:none;box-sizing:border-box;padding:calc(3vh + env(safe-area-inset-top,0px)) 0 0;overflow:hidden;background:rgba(7,11,20,.34);font-family:"TT Drugs","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-weight:500;font-size:min(30vw,17vh);line-height:.95;letter-spacing:-.045em;font-variant-numeric:tabular-nums;transition:opacity .4s,visibility .4s}
+#timer{--c1:#19ff3d;--c3:#2a4bff;--ht:calc(env(safe-area-inset-top,0px) + var(--tf,7px)*2.4);--ct:calc(env(safe-area-inset-top,0px) + var(--tf,7px)*5);position:fixed;inset:0;z-index:5;pointer-events:none;box-sizing:border-box;padding:var(--ct) 0 0;overflow:hidden;background:rgba(7,11,20,.34);font-family:"TT Drugs","Helvetica Neue",Helvetica,Arial,system-ui,sans-serif;font-weight:500;font-size:min(30vw,17vh);line-height:.95;letter-spacing:-.045em;font-variant-numeric:tabular-nums;transition:opacity .4s,visibility .4s}
 #timer.off{opacity:0;visibility:hidden}
-#timer .heading{position:absolute;top:calc(env(safe-area-inset-top,0px) + 3em);left:env(safe-area-inset-left,0px);z-index:2;font:500 var(--tf,7px)/1.5 "TT Drugs","Helvetica Neue",Helvetica,Arial,sans-serif;letter-spacing:0;text-transform:none;color:#fff;text-align:left;text-shadow:0 1px 8px rgba(0,0,0,.7);opacity:.9}
 #timer .ln{display:flex;white-space:nowrap;margin-left:-1.5vw;transition:color 1.2s}
 #timer .l1{color:var(--c1)}
 #timer .l2{color:var(--c3)}
@@ -42,12 +41,13 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 #timer .sp{position:absolute;left:0;top:0;height:1.5em;margin-top:-.75em;white-space:nowrap;transform-origin:0 50%;transition:opacity .6s}
 #timer .cC .lab{position:absolute;left:15.6em;top:50%;transform:translateY(-50%)}
 #timer[data-s="B"],#timer[data-s="C"],#timer[data-s="D"]{background:none}
-#timer[data-s="B"] .sB{inset:auto;left:env(safe-area-inset-left,0px);top:calc(env(safe-area-inset-top,0px) + 2em);grid-template-columns:auto;gap:1.6em 0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="B"] .sB{inset:auto;left:env(safe-area-inset-left,0px);top:var(--ct);grid-template-columns:auto;gap:1.6em 0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
 #timer[data-s="B"] .col{width:11em}
-#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:calc(env(safe-area-inset-top,0px) + 2em);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
-#timer[data-s="C"] .cC{width:13em;height:19em}
+#timer[data-s="C"] .sC,#timer[data-s="D"] .sD{inset:auto;left:env(safe-area-inset-left,0px);top:var(--ct);grid-template-columns:auto;gap:0;align-content:start;justify-content:start;padding:0;font-size:var(--tf,7px);line-height:1.5}
+#timer[data-s="C"] .cC{width:13em;height:11em}
 #timer[data-s="C"] .wh{left:-8em}
-#timer[data-s="D"] .cC{width:7em;height:6.2em;margin-bottom:-3.2em}
+#timer[data-s="D"] .cC{width:7em;height:5em}
+#timer>.hd{position:absolute;left:env(safe-area-inset-left,0px);top:var(--ht);font-size:var(--tf,7px);line-height:1.5;letter-spacing:0;font-weight:500;color:#fff;white-space:nowrap;font-variant-numeric:normal}
 #timer[data-s="D"] .wh{left:3.5em}
 #bar{transition:opacity .6s;position:fixed;left:12px;bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:10;display:flex;gap:8px}
 #bar.idle{opacity:0;pointer-events:none}
@@ -62,7 +62,7 @@ canvas{position:fixed;left:0;top:0;width:100vw;height:100vh;height:100dvh;displa
 <body>
 <canvas id="c" aria-label="Ёлка из символов с гирляндой B &amp; D 2027 и силуэтами людей из камеры"></canvas>
 <div id="timer" role="timer" aria-label="Таймер до Нового года">
-<div class="heading">До Нового года осталось:</div>
+<div class="hd">До Нового года осталось:</div>
 <div class="sA"><div class="ln l1"></div><div class="ln l2"></div><div class="ln l3"></div><div class="ln l4"></div></div>
 <div class="sB"></div>
 <div class="sC"></div>
@@ -436,7 +436,27 @@ function build(){
   if(!silver)for(let r=0;r<3;r++){const gw=R*(1.7-r*0.25);
     for(let x=Math.round(cx-gw);x<=Math.round(cx+gw);x++){const e=1-Math.abs(x-cx)/gw;if(hash(x,r,3)>e*1.2)continue;
       put(t,x,botY+(silver?1:4)+r,[':','.','~'][Math.floor(hash(x,r,5)*3)],'#cfe3ff',0.25+0.5*e)}}
-
+  if(silver&&mode===0){ // static drift under the tree: crest of snow, below it grades (5 and "отл." more often)
+    const topAt=x=>botY+1.6+Math.sin(x*0.33)*0.7+Math.sin(x*0.11+1)*1.1;
+    for(let x=0;x<COLS;x++){
+      const top=topAt(x);
+      for(let y=botY+1;y<ROWS;y++){
+        const d=y-top,h=hash(x,y,11);
+        if(d<-0.6){if(h<0.1)put(t,x,y,'.','#e4edff',0.35)}
+        else if(d<0.9)put(t,x,y,h<0.5?'~':':','#e4edff',0.85);
+      }
+    }
+    // a dense heap: lots of grades lying every which way, thicker towards the bottom
+    const rowsD=ROWS-1-botY,Hpx=ROWS*ch,nG=Math.round(COLS*rowsD*2.2);
+    for(let i=0;i<nG;i++){
+      const h1=hash(i,31,1),h2=hash(i,32,2),h3=hash(i,33,3),h4=hash(i,34,4),h5=hash(i,35,5);
+      const g=GRADES[Math.floor(h4*GRADES.length)],hi=g==='5'||g==='отл.';
+      const xPx=ox+h1*COLS*cw,crest=topAt(Math.min(COLS-1,Math.floor(h1*COLS)))*ch,yPx=crest+(Hpx-crest)*Math.sqrt(h2);
+      t.save();t.translate(xPx,yPx);t.rotate((h3-0.5)*Math.PI*1.5);
+      t.font=`500 ${ch*(0.62+0.5*h5)}px ${FAMW}`;t.textAlign='center';t.textBaseline='middle';
+      t.globalAlpha=hi?0.45+0.4*h5:0.28+0.3*h5;t.fillStyle='#e4edff';t.fillText(g,0,0);t.restore();
+    }
+  }
   // gifts
   if(mode===0&&!silver)for(const[bx,w,c1,c2]of[[Math.round(cx)-9,6,'#d8343b','#ffd24a'],[Math.round(cx)+5,5,'#2f7fd1','#ff8bd1']])
     for(let r=0;r<3;r++)for(let i=0;i<w;i++){const rib=r===1||i===Math.floor(w/2);
@@ -598,7 +618,7 @@ function buildFrame(t){
 }
 
 function geo(){ // vertical layout; the silver tree stands on the floor, so it is taller
-  cx=COLS/2;topY=8;botY=silver?ROWS-1:ROWS-11;R=Math.min((botY-topY)*0.8,COLS*0.49);ringY=botY-3;apexY=topY+(mode?12:7);ringRx=R*0.9;
+  cx=COLS/2;topY=8;botY=silver?ROWS-Math.max(3,Math.ceil(70/ch)-1):ROWS-11;R=Math.min((botY-topY)*0.8,COLS*0.49);ringY=botY-3;apexY=topY+(mode?12:7);ringRx=R*0.9;
 }
 function resize(){
   dpr=Math.min(devicePixelRatio||1,2);W=Math.max(1,cv.clientWidth||innerWidth);H=Math.max(1,cv.clientHeight||innerHeight);
@@ -606,7 +626,7 @@ function resize(){
   ch=H/ROWS;cw=ch*0.6;document.documentElement.style.setProperty('--tf',(ch*0.49)+'px');COLS=Math.floor(W/cw);ox=(W-COLS*cw)/2;
   geo();
   stars=[];for(let i=0;i<COLS*ROWS*0.025;i++)stars.push([Math.floor(Math.random()*COLS),Math.floor(Math.random()*ROWS),Math.random()*6.28]);
-  flakes=[];for(let i=0;i<Math.max(70,COLS*1.3);i++)flakes.push([Math.random()*COLS,Math.random()*ROWS,0.4+Math.random()*1.3,Math.random()*6.28,'*']);
+  flakes=[];for(let i=0;i<Math.max(120,COLS*2);i++)flakes.push([Math.random()*COLS,Math.random()*ROWS,0.4+Math.random()*1.3,Math.random()*6.28]);
   build();resetCam();
 }
 addEventListener('resize',()=>{try{resize()}catch(e){console.error(e)}});
@@ -664,10 +684,11 @@ function processCam(){
 }
 
 let tracks=[],poseTracks=[],landmarker=null,poseState='idle',lastDetect=0,lastVT=-1;
-function setC(cells,x,y,c,col,scale=1){x=Math.round(x);y=Math.round(y);if(x>=0&&x<COLS&&y>=0&&y<ROWS)cells.set(y*1000+x,col?[c,col,scale]:c)}
+function setC(cells,x,y,c,col,bg){x=Math.round(x);y=Math.round(y);if(x>=0&&x<COLS&&y>=0&&y<ROWS)cells.set(y*1000+x,col?[c,col,bg]:c)}
 function starLine(cells,x0,y0,x1,y1){ // chain of white snowflakes
   const dx=x1-x0,dy=y1-y0,n=Math.max(Math.abs(Math.round(dx)),Math.abs(Math.round(dy)),1);
   for(let i=0;i<=n;i++)setC(cells,x0+dx*i/n,y0+dy*i/n,'*','#ffffff');
+  for(let i=0;i<=n;i++){const x=Math.round(x0+dx*i/n),y=Math.round(y0+dy*i/n);for(const sx of[-1,1])if(!cells.has(y*1000+x+sx))setC(cells,x+sx,y,'*','rgba(255,255,255,0.5)')}
 }
 function segTo(cells,x0,y0,x1,y1){
   x0=Math.round(x0);y0=Math.round(y0);x1=Math.round(x1);y1=Math.round(y1);
@@ -676,53 +697,45 @@ function segTo(cells,x0,y0,x1,y1){
   const c=ang>68?'|':ang<22?'_':(dx*dy>0?'\\':'/');
   for(let i=0;i<=n;i++)setC(cells,x0+(n?dx*i/n:0),y0+(n?dy*i/n:0),c);
 }
-function ellipseOutline(cells,cxe,cye,a,b,star,scale=1){ // outline of an ellipse (a, b: half-sizes in cells / rows); star = made of snowflakes
+function ellipseOutline(cells,cxe,cye,a,b,star){ // outline of an ellipse (a, b: half-sizes in cells / rows); star = made of snowflakes
   let lk=null;
   for(let t=0;t<6.2832;t+=0.035){
     const x=Math.round(cxe+a*Math.cos(t)),y=Math.round(cye+b*Math.sin(t)),k=y*1000+x;if(k===lk)continue;lk=k;
-    if(star){setC(cells,x,y,'*','#ffffff',scale);continue}
+    if(star){setC(cells,x,y,'*','#ffffff');continue}
     const dx=-a*Math.sin(t)*cw,dy=b*Math.cos(t)*ch,ang=Math.atan2(Math.abs(dy),Math.abs(dx))*57.3;
     const c=ang<16?(Math.sin(t)<0?'_':'¯'):ang>74?(Math.cos(t)<0?'(':')'):(dx*dy>0?'\\':'/');
     setC(cells,x,y,c);
   }
 }
-function headBox(cells,cxh,top,HW,hh){ // rounded ASCII-style smiley, built from snowflake stars
-  const a=(HW-1)/2,b=(hh-1)/2,faceScale=Math.max(0.38,Math.min(0.78,HW/18));
-  // Round outer contour, like the reference image.
-  ellipseOutline(cells,cxh,top+b,a,b,true,0.78);
-  const S=(x,y,scale=faceScale)=>setC(cells,x,y,'*','#ffffff',scale);
-  const mid=Math.round(top+b);
-  // Two oversized star glyphs: one asterisk per eye, enlarged rather than built from clusters.
-  const eyeDX=Math.max(2,Math.round(a*0.36));
-  const eyeY=Math.round(mid-b*0.30);
-  const eyeScale=Math.min(2.15,Math.max(1.35,faceScale*2.65));
-  for(const side of [-1,1]) S(cxh+side*eyeDX,eyeY,eyeScale);
-  // Smaller, shallower curved smile, centered in the lower half of the face.
-  const rx=Math.max(2,a*0.32), ry=Math.max(1,b*0.20), seen=new Set();
-  for(let i=0;i<=20;i++){
-    const t=-1+i/10, x=Math.round(cxh+t*rx);
-    const y=Math.round(mid+b*0.12+ry*(1-t*t));
-    const key=x+','+y;
-    if(!seen.has(key)){S(x,y,faceScale*0.92);seen.add(key)}
+function haloRing(cells,cxe,cye,a,b){ // second, fainter ring of snowflakes around a ball
+  let lk=null;
+  for(let t=0;t<6.2832;t+=0.035){
+    const x=Math.round(cxe+(a+1.2)*Math.cos(t)),y=Math.round(cye+(b+0.8)*Math.sin(t)),k=y*1000+x;if(k===lk)continue;lk=k;
+    if(!cells.has(k))setC(cells,x,y,'*','rgba(255,255,255,0.5)');
   }
 }
+function headBox(cells,cxh,top,HW,hh){ // round head of snowflakes; face: two vertical bars for eyes and a smile, all flakes; scales with the head
+  const a=(HW-1)/2,b=(hh-1)/2;ellipseOutline(cells,cxh,top+b,a,b,true);haloRing(cells,cxh,top+b,a,b);
+  const S=(x,y)=>setC(cells,x,y,'*','#ffffff',true);
+  const ec=Math.round(top+b*0.72),ex=Math.max(1,Math.round(a*0.5)),eh=a>=6?3:a>=3?2:1;
+  for(const sx of[-1,1])for(let i=0;i<eh;i++)S(cxh+sx*ex,ec-Math.floor(eh/2)+i);          // eyes: vertical bars
+  const m=Math.max(1,Math.round(a*0.42)),dep=m>=3?2:1,my=Math.round(top+b*1.55);
+  for(let x=-m;x<=m;x++)S(cxh+x,my-Math.round(dep*Math.pow(x/m,2)));                         // smile: corners up
+}
 function snowBody(cells,cxc,cyc,rxc){ // one round body of snowflakes with buttons
-  const ryc=rxc*cw/ch;ellipseOutline(cells,cxc,cyc,rxc,ryc,true);
+  const ryc=rxc*cw/ch;ellipseOutline(cells,cxc,cyc,rxc,ryc,true);haloRing(cells,cxc,cyc,rxc,ryc);
   for(const k of[-0.45,0,0.45])setC(cells,cxc,cyc+k*ryc,'*','#ffffff');
 }
 function baseBall(cells,cxb,cyb,rxb){ // one big lower ball of snowflakes
-  const ryb=rxb*cw/ch;ellipseOutline(cells,cxb,cyb,rxb,ryb,true);
+  const ryb=rxb*cw/ch;ellipseOutline(cells,cxb,cyb,rxb,ryb,true);haloRing(cells,cxb,cyb,rxb,ryb);
   for(const k of[-0.3,0.3])setC(cells,cxb,cyb+k*ryb,'*','#ffffff');
 }
 function flush(cells){
   setFont(ctx,true);ctx.shadowBlur=0;
   for(const[k,v]of cells){
-    const x=k%1000,y=(k/1000)|0,c=Array.isArray(v)?v[0]:v,col=Array.isArray(v)?v[1]:'#ffffff',scale=Array.isArray(v)?(v[2]||1):1;
-    // Keep the camera image visible between snow symbols; a fine dark stroke separates the snowman from the background.
-    const px=ox+(x+0.5)*cw,py=(y+0.5)*ch;
-    ctx.font=`700 ${ch*0.95*scale}px ${FAMW}`;ctx.textAlign='center';ctx.textBaseline='middle';
-    ctx.globalAlpha=0.82;ctx.lineWidth=Math.max(0.8,ch*0.075);ctx.lineJoin='round';ctx.strokeStyle='rgba(3,9,20,.9)';ctx.strokeText(c,px,py);
-    ctx.globalAlpha=0.98;ctx.fillStyle=col;ctx.fillText(c,px,py);
+    const x=k%1000,y=(k/1000)|0,c=Array.isArray(v)?v[0]:v,col=Array.isArray(v)?v[1]:'#ffffff';
+    if(Array.isArray(v)&&v[2]){ctx.globalAlpha=0.9;ctx.fillStyle=BG;ctx.fillRect(ox+x*cw,y*ch,cw+0.5,ch+0.5)} // dark backing only under the face
+    put(ctx,x,y,c,col,0.95);
   }
   ctx.shadowBlur=0;setFont(ctx,false);
 }
@@ -760,7 +773,7 @@ function drawPose(pts){ // snowman of snowflakes: round head, round body, one bi
   const V=i=>pts[i][2]>0.4,cells=new Map(),S1=pts[11],S2=pts[12];
   if(!V(11)||!V(12))return;
   const sw=Math.hypot(S1[0]-S2[0],(S1[1]-S2[1])*ch/cw);
-  const HW=Math.max(9,Math.round(sw*0.5)|1),hh=Math.max(6,Math.round(HW*0.62));
+  const HW=Math.max(5,Math.round(sw*0.5)|1),hh=Math.max(4,Math.round(HW*0.62));
   const shY=Math.min(S1[1],S2[1]),nose=pts[0];
   const hx=Math.round(V(0)?nose[0]:(S1[0]+S2[0])/2);
   const top=Math.round(Math.min((V(0)?nose[1]:shY-hh)-hh/2,shY-hh-1));
@@ -820,7 +833,7 @@ function updateTracks(dets){
 }
 function drawFigure(v){ // silhouette-only fallback: the same snowman of snowflakes
   const[cxp,minY,maxY,lx,ly,rx,ry,fl,fr]=v.map(Math.round);
-  const h=maxY-minY+1,hh=Math.max(6,Math.round(h*0.24)),HW=Math.max(9,Math.round(hh*1.65)|1),cells=new Map();
+  const h=maxY-minY+1,hh=Math.max(4,Math.round(h*0.24)),HW=Math.max(5,Math.round(hh*1.65)|1),cells=new Map();
   headBox(cells,cxp,minY,HW,hh);
   const rxc=HW*0.58,ryc=rxc*cw/ch,cyc=minY+hh-1+ryc-1;
   snowBody(cells,cxp,cyc,rxc);
@@ -847,12 +860,11 @@ function draw(ms){
   ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=1;ctx.fillStyle=BG;ctx.fillRect(0,0,W,H);
   setFont(ctx,false);
   for(const s of stars){if(occ.has(s[1]*1000+s[0]))continue;put(ctx,s[0],s[1],'.','#9fb4e8',0.25+0.4*Math.sin(sec*0.8+s[2]))}
-  // Falling snow: small, clearly visible snowflake asterisks. Grades stay only in the snowdrift.
-  ctx.font=ctx.font.replace(/[\d.]+px/,(ch*0.72)+'px');
+  // snow behind the tree
   for(const f of flakes){
     if(!reduce){f[1]+=f[2]*dt*0.45;f[3]+=dt;f[0]+=Math.sin(f[3]*0.8)*dt*1.5;if(f[1]>ROWS){f[1]=-1;f[0]=Math.random()*COLS}}
     const fx=Math.round(f[0]),fy=Math.round(f[1]);if(occ.has(fy*1000+fx))continue;
-    put(ctx,fx,fy,'*','#dfeaff',Math.min(0.9,0.4+0.4*f[2]/1.7));
+    put(ctx,fx,fy,f[2]>1.1?'*':'.','#dfeaff',0.35+0.35*f[2]/1.7);
   }
   ctx.setTransform(1,0,0,1,0,0);if(glow){ctx.globalAlpha=0.7;ctx.drawImage(glow,0,0)}ctx.globalAlpha=1;ctx.drawImage(layer,0,0);
   ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -974,14 +986,14 @@ const sD=el.querySelector('.sD');
 const WW=mkWheels(sC,{ks:[-4,-3,-2,-1,0,1,2,3,4],deg:8,r0:8,txt:(u,i)=>WL[u][i],op:0.62,minOp:0.12,fade:5.5}); // words, hub just outside the screen edge
 const DW=mkWheels(sD,{ks:[-5,-4,-3,-2,-1,0,1,2,3,4,5,6],deg:30,r0:2.2,txt:(u,i)=>String(i).padStart(2,'0'),op:0.62,minOp:0.16,fade:6.5}); // numbers on a full round dial
 // the button cycles: B (word columns) -> C (word wheels) -> A (big digits) -> off
-const ORDER=['B','C','D','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',D:'Таймер: круглые циферблаты',A:'Таймер: крупные цифры',off:'Таймер выключен'};
-let style='B';try{const v=localStorage.getItem('tree-timer3');if(ORDER.includes(v))style=v}catch(e){}
+const ORDER=['C','D','B','A','off'],NAMES={B:'Таймер: колонки слов',C:'Таймер: колёса слов',D:'Таймер: круглые циферблаты',A:'Таймер: крупные цифры',off:'Таймер выключен'};
+let style='C';try{const v=localStorage.getItem('tree-timer5');if(ORDER.includes(v))style=v}catch(e){}
 function apply(){
   const on=style!=='off';
   el.classList.toggle('off',!on);if(on)el.dataset.s=style;
   btn.classList.toggle('on',on);btn.setAttribute('aria-pressed',on);btn.setAttribute('aria-label',NAMES[style]);btn.title=NAMES[style];
   BB.forEach(o=>o.idx=-1);WW.forEach(o=>o.idx=-1);DW.forEach(o=>o.idx=-1);update();
-  try{localStorage.setItem('tree-timer3',style)}catch(e){}
+  try{localStorage.setItem('tree-timer5',style)}catch(e){}
 }
 btn.addEventListener('click',()=>{style=ORDER[(ORDER.indexOf(style)+1)%ORDER.length];apply()});
 recolor();apply();
