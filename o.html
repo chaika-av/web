@@ -3,15 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
-<title>Оливье — камера</title>
+<title>Оливье — портрет</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-html,body{width:100%;height:100%;overflow:hidden;background:#0a0a0d;font-family:system-ui,sans-serif}
+html,body{width:100%;height:100%;overflow:hidden;background:#08080b;font-family:system-ui,sans-serif}
 #canvas{display:block;width:100%;height:100%}
 video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px}
 #status{position:absolute;top:20px;left:20px;padding:14px 18px;background:rgba(0,0,0,.85);color:#fff;border-radius:10px;font-size:15px;z-index:10;max-width:90%;line-height:1.5;backdrop-filter:blur(10px)}
-#retry{display:none;margin-top:10px;padding:10px 16px;background:#2a2a30;color:#fff;border:1px solid #555;border-radius:8px;cursor:pointer;font-size:14px;font-family:inherit;transition:background .2s}
-#retry:hover{background:#3a3a40}
+#retry{display:none;margin-top:10px;padding:10px 16px;background:#2a2a30;color:#fff;border:1px solid #555;border-radius:8px;cursor:pointer;font-size:14px;font-family:inherit}
 </style>
 </head>
 <body>
@@ -20,7 +19,8 @@ video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:
 <div id="status">Подключение камеры…<br><button id="retry">Повторить</button></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_landmark@0.1.1675465747/face_landmark.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.1.1675465747/face_mesh.js"></script>
+
 <script>
 const canvas = document.getElementById('canvas');
 const video = document.getElementById('video');
@@ -28,55 +28,56 @@ const statusEl = document.getElementById('status');
 const retryBtn = document.getElementById('retry');
 const ctx = canvas.getContext('2d', {alpha:false});
 
-// Canvas для обработки сегментации и landmarks
+// Вспомогательный canvas для маски сегментации
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d', {willReadFrequently:true});
 
 let segmentation = null;
-let faceLandmarker = null;
+let faceMesh = null;
 let segReady = false;
-let landmarkReady = false;
+let meshReady = false;
 let lastVideoTime = -1;
 let started = false;
-let currentMask = null;
-let currentLandmarks = null;
+let currentMask = null;   // SegmentationMask
+let currentMesh = null;   // normalized landmarks
 
 // ---------- размеры ----------
 function resize(){
   const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
+  canvas.width = innerWidth * dpr;
+  canvas.height = innerHeight * dpr;
   ctx.setTransform(dpr,0,0,dpr,0,0);
 }
 
-// ---------- доступ к камере ----------
+// ---------- запуск камеры ----------
 async function startCamera(){
   retryBtn.style.display = 'none';
-  statusEl.textContent = 'Запрашиваем доступ к камере…';
-  
+  statusEl.textContent = 'Подключаю камеру…';
+
   try{
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: 'user',
-        width: {ideal: innerWidth < 768 ? 960 : 1280},
-        height: {ideal: innerWidth < 768 ? 540 : 720}
+      video:{
+        facingMode:'user',
+        width:{ideal: innerWidth < 768 ? 960 : 1280},
+        height:{ideal: innerWidth < 768 ? 540 : 720}
       }
     });
-    
+
     video.srcObject = stream;
     await video.play();
-    
+
     if(!video.videoWidth){
       await new Promise(r => video.addEventListener('loadedmetadata', r, {once:true}));
     }
-    
+
     started = true;
     statusEl.style.display = 'none';
     resize();
+
     initSegmentation();
-    initFaceLandmarks();
+    initFaceMesh();
     drawFrame();
-    
+
   }catch(e){
     statusEl.innerHTML = 'Камера недоступна:<br>' + (e.message || e.name || e);
     retryBtn.style.display = 'inline-block';
@@ -84,171 +85,146 @@ async function startCamera(){
 }
 
 // ---------- сегментация человека ----------
-async function initSegmentation(){
-  try{
-    segmentation = new SelfieSegmentation({
-      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}`
-    });
-    
-    const isMobile = innerWidth < 768;
-    segmentation.setOptions({
-      modelSelection: isMobile ? 0 : 1,
-      selfieMode: true
-    });
-    
-    segmentation.onResults(res => {
-      currentMask = res.segmentationMask;
-    });
-    
-    await segmentation.initialize();
+function initSegmentation(){
+  segmentation = new SelfieSegmentation({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}`
+  });
+
+  const isMobile = innerWidth < 768;
+  segmentation.setOptions({
+    modelSelection: isMobile ? 0 : 1,
+    selfieMode: true
+  });
+
+  segmentation.onResults(res => {
+    currentMask = res.segmentationMask;
+  });
+
+  segmentation.initialize().then(() => {
     segReady = true;
     processFrames();
-    
-  }catch(e){
-    console.warn('Сегментация не загрузилась:', e);
-  }
+  }).catch(e => console.warn('Сегментация не загрузилась:', e));
 }
 
-// ---------- Face Landmarks ----------
-async function initFaceLandmarks(){
-  try{
-    faceLandmarker = new FaceLandmarker({
-      locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_landmark@0.1.1675465747/${f}`
-    });
-    
-    faceLandmarker.setOptions({
-      maxNumFaces: 1,
-      minDetectionConfidence: 0.5,
-      minTrackingConfidence: 0.5
-    });
-    
-    faceLandmarker.onResults(res => {
-      if(res.face_landmarks && res.face_landmarks.length > 0){
-        currentLandmarks = res.face_landmarks[0];
-      } else {
-        currentLandmarks = null;
-      }
-    });
-    
-    await faceLandmarker.initialize();
-    landmarkReady = true;
-    
-  }catch(e){
-    console.warn('Face Landmarks не загрузились:', e);
-  }
+// ---------- Face Mesh (468 точек) ----------
+function initFaceMesh(){
+  faceMesh = new FaceMesh({
+    locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.1.1675465747/${f}`
+  });
+
+  faceMesh.setOptions({
+    maxNumFaces: 1,
+    refineLandmarks: true,
+    minDetectionConfidence: 0.5,
+    minTrackingConfidence: 0.5
+  });
+
+  faceMesh.onResults(res => {
+    currentMesh = res.multiFaceLandmarks && res.multiFaceLandmarks.length
+      ? res.multiFaceLandmarks[0]
+      : null;
+  });
+
+  faceMesh.initialize().then(() => {
+    meshReady = true;
+  }).catch(e => console.warn('Face Mesh не загрузился:', e));
 }
 
-// ---------- обработка кадров ----------
-async function processFrames(){
-  if(!started) return;
-  
-  if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
-    lastVideoTime = video.currentTime;
-    
-    try{
-      if(segReady) await segmentation.send({image:video});
-      if(landmarkReady) await faceLandmarker.send({image:video});
-    }catch(e){
-      console.error('Ошибка обработки:', e);
-    }
-  }
-  
-  requestAnimationFrame(processFrames);
-}
-
-// ---------- отрисовка ----------
+// ---------- отрисовка салата ----------
 function drawFrame(){
-  const W = canvas.width;
-  const H = canvas.height;
-  
-  // Тёмный фон
-  ctx.fillStyle = '#0a0a0d';
+  const W = innerWidth;
+  const H = innerHeight;
+
+  ctx.fillStyle = '#08080b';
   ctx.fillRect(0, 0, W, H);
-  
-  // Зеркалирование (отражение по горизонтали)
+
+  if (!currentMask){
+    requestAnimationFrame(drawFrame);
+    return;
+  }
+
+  // Масштабируем маску под экран
+  const maskW = currentMask.width || video.videoWidth;
+  const maskH = currentMask.height || video.videoHeight;
+
   ctx.save();
   ctx.translate(W, 0);
   ctx.scale(-1, 1);
-  
-  // Рисуем маску человека
-  if(currentMask){
-    const maskW = currentMask.width;
-    const maskH = currentMask.height;
-    
-    // Создаём canvas для обработки маски
-    maskCanvas.width = W;
-    maskCanvas.height = H;
-    maskCtx.drawImage(currentMask, 0, 0, W, H); const imageData = maskCtx.getImageData(0, 0, W, H);
-    const data = imageData.data;
-    
-    // Размер кусочка оливье
-    const cellSize = Math.max(8, Math.min(W, H) / 40);
-    const cols = Math.ceil(W / cellSize);
-    const rows = Math.ceil(H / cellSize);
-    
-    for(let row = 0; row < rows; row++){
-      for(let col = 0; col < cols; col++){
-        const cx = (col + 0.5) * cellSize;
-        const cy = (row + 0.5) * cellSize;
-        
-        // Позиция в маске
-        const mx = Math.floor(cx);
-        const my = Math.floor(cy);
-        
-        if(mx < 0 || mx >= W || my < 0 || my >= H) continue;
-        
-        const idx = (my * W + mx) * 4;
-        const alpha = data[idx + 3] / 255;
-        
-        // Рисуем только человека
-        if(alpha < 0.5) continue;
-        
-        // Цвет ингредиента (детерминированный)
-        const hash = ((col * 374761393 + row * 668265263) ^ ((col * 1274126177 + row * 2269547581) >> 13)) >>> 0;
-        const ingType = (hash % 100) / 100;
-        
-        let color;
-        if(ingType < 0.34){
-          color = '#E8D59A'; // картофель
-        } else if(ingType < 0.50){
-          color = '#75A94B'; // горошек
-        } else if(ingType < 0.62){
-          color = '#F4EBDD'; // белок
-        } else if(ingType < 0.70){
-          color = '#EFCB62'; // желток
-        } else if(ingType < 0.85){
-          color = '#D99A91'; // колбаса
-        } else if(ingType < 0.92){
-          color = '#E98B35'; // морковь
-        } else {
-          color = '#4F8754'; // огурец
-        }
-        
-        ctx.fillStyle = color;
-        
-        // Рисуем кусочек
-        if((hash >> 8) % 5 === 0){
-          // горошина (круг)
-          ctx.beginPath();
-          ctx.arc(cx, cy, cellSize * 0.4, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          // кубик (повёрнутый квадрат)
-          const rot = ((hash >> 16) % 100 - 50) / 200;
-          ctx.save();
-          ctx.translate(cx, cy);
-          ctx.rotate(rot);
-          const size = cellSize * (0.75 + ((hash >> 24) % 20) / 100);
-          ctx.fillRect(-size/2, -size/2, size, size);
-          ctx.restore();
-        }
+
+  // Рисуем саму маску человека
+  ctx.globalAlpha = 0.35;
+  ctx.drawImage(currentMask, 0, 0, W, H);
+
+  // Контур человека — тёмная обводка
+  const imageData = maskCtx.getImageData(0, 0, maskW, maskH).data;
+
+  // ---------- «ломтики» оливье ----------
+  const cell = Math.max(14, Math.min(W, H) / 22);   // крупные куски
+  const cols = Math.ceil(W / cell);
+  const rows = Math.ceil(H / cell);
+
+  for (let row = 0; row < rows; row++){
+    for (let col = 0; col < cols; col++){
+      const cx = (col + 0.5) * cell;
+      const cy = (row + 0.5) * cell;
+
+      // Проверка: внутри ли человека
+      const mx = Math.floor(cx);
+      const my = Math.floor(cy);
+      if (mx < 0 || mx >= maskW || my < 0 || my >= maskH) continue;
+
+      const idx = (my * maskW + mx) * 4;
+      const alpha = imageData[idx + 3] / 255;
+      if (alpha < 0.5) continue;
+
+      // Случайный цвет ингредиента
+      const h = hash(col, row);
+      let color;
+      if (h < 0.34) color = '#E8D59A';        // картофель
+      else if (h < 0.50) color = '#75A94B';   // горошек
+      else if (h < 0.62) color = '#F4EBDD';   // белок
+      else if (h < 0.70) color = '#EFCB62';   // желток
+      else if (h < 0.85) color = '#D99A91';   // ветчина
+      else if (h < 0.93) color = '#E98B35';   // морковь
+      else color = '#4F8754';                  // огурец
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate((hash(col + 11, row + 7) - 0.5) * 0.6);
+
+     // Неровный «ломтик» (полигон с неровными углами)
+      const size = cell * (0.82 + hash(col + 3, row + 5) * 0.28);
+      ctx.beginPath();
+      for (let k = 0; k < 7; k++){
+        const a = k / 7 * Math.PI * 2;
+        const r = size * (0.55 + hash(col + k, row + k) * 0.45);
+        const x = Math.cos(a) * r;
+        const y = Math.sin(a) * r;
+        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
       }
+      ctx.closePath();
+
+      // Тёмная обводка каждого кусочка
+      ctx.fillStyle = color;
+      ctx.fill();
+      ctx.lineWidth = Math.max(1.5, cell * 0.06);
+      ctx.strokeStyle = 'rgba(20,20,25,.85)';
+      ctx.stroke();
+
+      ctx.restore();
     }
   }
-  
+
   ctx.restore();
-  
+
   requestAnimationFrame(drawFrame);
+}
+
+// ---------- детерминированный псевдослучай ----------
+function hash(x, y){
+  let n = (x * 374761393 + y * 668265263) | 0;
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 // ---------- инициализация ----------
