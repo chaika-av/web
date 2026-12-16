@@ -9,7 +9,7 @@
 html,body{width:100%;height:100%;overflow:hidden;background:#08080b;font-family:system-ui,sans-serif}
 #canvas{display:block;width:100%;height:100%}
 video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px}
-#status{position:absolute;top:20px;left:20px;padding:14px 18px;background:rgba(0,0,0,.85);color:#fff;border-radius:10px;font-size:15px;z-index:10;max-width:90%;line-height:1.5;backdrop-filter:blur(10px)}
+#status{position:absolute;top:20px;left:20px;padding:14px 18px;background:rgba(0,0,0,.85);color:#fff;border-radius:12px;font-size:15px;z-index:10;max-width:90%;line-height:1.6;backdrop-filter:blur(10px)}
 #retry{display:none;margin-top:10px;padding:10px 16px;background:#2a2a30;color:#fff;border:1px solid #555;border-radius:8px;cursor:pointer;font-size:14px;font-family:inherit}
 </style>
 </head>
@@ -18,8 +18,8 @@ video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:
 <video id="video" playsinline webkit-playsinline muted></video>
 <div id="status">Подключение камеры…<br><button id="retry">Повторить</button></div>
 
-<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.1.1675465747/face_mesh.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
 
 <script>
 const canvas = document.getElementById('canvas');
@@ -32,14 +32,14 @@ const ctx = canvas.getContext('2d', {alpha:false});
 const maskCanvas = document.createElement('canvas');
 const maskCtx = maskCanvas.getContext('2d', {willReadFrequently:true});
 
-let segmentation = null;
 let faceMesh = null;
-let segReady = false;
+let segmentation = null;
 let meshReady = false;
+let segReady = false;
 let lastVideoTime = -1;
 let started = false;
-let currentMask = null;   // SegmentationMask
-let currentMesh = null;   // normalized landmarks
+let currentMask = null;
+let currentMesh = null;
 
 // ---------- размеры ----------
 function resize(){
@@ -80,7 +80,6 @@ async function startCamera(){
 
   }catch(e){
     statusEl.innerHTML = 'Камера недоступна:<br>' + (e.message || e.name || e);
-    retryBtn.style.display = 'inline-block';
   }
 }
 
@@ -184,8 +183,7 @@ function drawFrame(){
       else if (h < 0.50) color = '#75A94B';   // горошек
       else if (h < 0.62) color = '#F4EBDD';   // белок
       else if (h < 0.70) color = '#EFCB62';   // желток
-      else if (h < 0.85) color = '#D99A91';   // ветчина
-      else if (h < 0.93) color = '#E98B35';   // морковь
+      else if (h < 0.93) color = '#D99A91';   // ветчина
       else color = '#4F8754';                  // огурец
 
       ctx.save();
@@ -200,7 +198,7 @@ function drawFrame(){
         const r = size * (0.55 + hash(col + k, row + k) * 0.45);
         const x = Math.cos(a) * r;
         const y = Math.sin(a) * r;
-        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        ctx.lineTo(x, y);
       }
       ctx.closePath();
 
@@ -218,13 +216,6 @@ function drawFrame(){
   ctx.restore();
 
   requestAnimationFrame(drawFrame);
-}
-
-// ---------- детерминированный псевдослучай ----------
-function hash(x, y){
-  let n = (x * 374761393 + y * 668265263) | 0;
-  n = Math.imul(n ^ (n >>> 13), 1274126177);
-  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
 // ---------- инициализация ----------
