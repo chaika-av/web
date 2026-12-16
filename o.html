@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Сегментация человека</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{width:100vw;height:100vh;overflow:hidden;background:#000;font-family:system-ui,sans-serif}
+#canvas{display:block;width:100%;height:100%}
+video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+#status{position:absolute;top:20px;left:20px;padding:12px 16px;background:rgba(0,0,0,.8);color:#fff;border-radius:8px;font-size:14px;z-index:10}
+#retry{display:none;margin-top:8px;padding:8px 12px;background:#333;color:#fff;border:1px solid #666;border-radius:6px;cursor:pointer;font-size:13px}
+</style>
+</head>
+<body>
+<canvas id="canvas"></canvas>
+<video id="video" playsinline muted></video>
+<div id="status">Запрашиваем доступ к камере…<br><button id="retry">Повторить</button></div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
+<script>
+const canvas = document.getElementById('canvas');
+const video = document.getElementById('video');
+const statusEl = document.getElementById('status');
+const retryBtn = document.getElementById('retry');
+const ctx = canvas.getContext('2d');
+
+let segmentation = null;
+let segmentationReady = false;
+let maskData = null;
+let lastVideoTime = -1;
+
+function resizeCanvas() {
+  canvas.width = window.innerWidth * devicePixelRatio;
+  canvas.height = window.innerHeight * devicePixelRatio;
+  ctx.scale(devicePixelRatio, devicePixelRatio);
+}
+
+async function startCamera() {
+  retryBtn.style.display = 'none';
+  statusEl.textContent = 'Запрашиваем доступ к камере…';
+  
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    
+    video.srcObject = stream;
+    await video.play();
+    
+    if (!video.videoWidth) {
+      await new Promise(r => video.addEventListener('loadedmetadata', r, { once: true }));
+    }
+    
+    statusEl.style.display = 'none';
+    resizeCanvas();
+    initSegmentation();
+    renderLoop();
+    
+  } catch (e) {
+    statusEl.innerHTML = `Ошибка камеры: ${e.message}`;
+    retryBtn.style.display = 'inline-block';
+  }
+}
+
+async function initSegmentation() {
+  try {
+    segmentation = new SelfieSegmentation({
+      locateFile: file => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${file}`
+    });
+    
+    segmentation.setOptions({
+      modelSelection: 1,
+      selfieMode: true
+    });
+    
+    segmentation.onResults(results => {
+      maskData = results.segmentationMask;
+    });
+    
+    await segmentation.initialize();
+    segmentationReady = true;
+    
+  } catch (e) {
+    console.warn('Сегментация недоступна:', e);
+  }
+}
+
+function renderLoop() {
+  if (video.currentTime !== lastVideoTime && segmentationReady) {
+    lastVideoTime = video.currentTime;
+    segmentation.send({ image: video });
+  }
+  
+  // Рендерим видео
+  ctx.drawImage(video, 0, 0, canvas.width / devicePixelRatio, canvas.height / devicePixelRatio);
+  
+  // Накладываем маску человека
+  if (maskData) {
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = maskData.width;
+    tempCanvas.height = maskData.height;
+    const tempCtx = tempCanvas.getContext('2d');
+    tempCtx.drawImage(maskData, 0, 0);
+    
+    const imageData = tempCtx.getImageData(0, 0, maskData.width, maskData.height);
+    const data = imageData.data;
+    
+    // Создаём цветную маску
+    for (let i = 0; i < data.length; i += 4) {
+      const alpha = data[i + 3] / 255;
+      
+      if (alpha > 0.5) {
+        // Человек — зелёная подсветка
+        data[i] = 0;     // R
+        data[i + 1] = 255; // G
+        data[i + 2] = 0;   // B
+        data[i + 3] = 180; // A (полупрозрачно)
+      } else {
+        // Фон — затемнение
+        data[i + 3] = 0;
+      }
+    }
+    
+    tempCtx.putImageData(imageData, 0, 0);
+    
+    // Растягиваем маску на весь canvas
+    ctx.save();
+    ctx.globalAlpha = 0.6;
+    ctx.drawImage(
+      tempCanvas,
+      0, 0, maskData.width, maskData.height,
+      0, 0, canvas.width / devicePixelRatio, canvas.height / devicePixelRatio
+    );
+    ctx.restore();
+    
+    // Рисуем контур человека
+    ctx.save();
+    ctx.strokeStyle = '#00ff00';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(0, 0, canvas.width / devicePixelRatio, canvas.height / devicePixelRatio);
+    ctx.restore();
+  }
+  
+  requestAnimationFrame(renderLoop);
+}
+
+retryBtn.onclick = startCamera;
+window.addEventListener('resize', resizeCanvas);
+startCamera();
+</script>
+</body>
+</html>
