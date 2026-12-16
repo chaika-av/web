@@ -426,7 +426,7 @@ async function start(){
  try{
   const stream=await getCamera();video.srcObject=stream;await video.play();
   if(!video.videoWidth)await new Promise(r=>video.addEventListener('loadedmetadata',r,{once:true}));
-  started=true;statusEl.style.display='none';requestAnimationFrame(frame);loadSeg();loadFace();
+  started=true;statusEl.style.display='none';requestAnimationFrame(frame);loadSeg().then(loadFace);
  }catch(e){statusEl.innerHTML='Камера недоступна: '+(e.message||e.name||e);retry.style.display='inline-block'}
 }
 async function loadSeg(){
@@ -437,20 +437,21 @@ async function loadSeg(){
   await seg.initialize();segReady=true;
  }catch(e){console.warn('Модель сегментации не загрузилась; используется резервное определение движения.',e)}
 }
-let face=null,faceReady=false,faceFail=0,faceTick=0;
+let face=null,faceReady=false,faceFail=0,faceTick=0,faceSeen=false,noteTimer=0;
+function note(t,ms){statusEl.style.display='block';statusEl.textContent=t;clearTimeout(noteTimer);noteTimer=setTimeout(()=>{statusEl.style.display='none'},ms||4000)}
 async function loadFace(){
  try{
   face=new FaceMesh({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/${f}`});
   face.setOptions({maxNumFaces:1,refineLandmarks:true,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
-  face.onResults(r=>CUBES.setFace(r.multiFaceLandmarks&&r.multiFaceLandmarks[0]||null));
-  await face.initialize();faceReady=true;
- }catch(e){console.warn('Модель лица не загрузилась; черты из укропа не будут показаны.',e)}
+  face.onResults(r=>{const l=r.multiFaceLandmarks&&r.multiFaceLandmarks[0]||null;if(l&&!faceSeen){faceSeen=true;note('Укроп: лицо найдено',2500)}CUBES.setFace(l)});
+  await face.initialize();faceReady=true;note('Модель лица загружена — покажите лицо в кадре',4000);
+ }catch(e){console.warn('Модель лица не загрузилась; черты из укропа не будут показаны.',e);note('Укроп: модель лица не загрузилась ('+(e&&e.message||e)+')',8000)}
 }
 async function segmentationLoop(){
  if(started&&video.readyState>=2&&video.currentTime!==lastCT){
   lastCT=video.currentTime;
   if(segReady&&failCount<3){try{await seg.send({image:video});failCount=0}catch(e){if(++failCount>=3)console.warn(e)}}
-  if(faceReady&&faceFail<3&&(++faceTick%2===0)){try{await face.send({image:video});faceFail=0}catch(e){if(++faceFail>=3)console.warn(e)}}
+  if(faceReady&&faceFail<3&&(++faceTick%2===0)){try{await face.send({image:video});faceFail=0}catch(e){if(++faceFail>=3){console.warn(e);note('Укроп: ошибка модели лица ('+(e&&e.message||e)+')',8000)}}}
  }
  requestAnimationFrame(segmentationLoop);
 }
