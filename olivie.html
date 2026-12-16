@@ -19,12 +19,13 @@ video{position:absolute;width:2px;height:2px;left:-10px;top:-10px;opacity:0;poin
 <video id="video" playsinline webkit-playsinline muted></video>
 <div id="status">Подключение камеры…<br><button id="retry">Повторить</button></div>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/selfie_segmentation.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
 <script>
 const $=id=>document.getElementById(id);
 const video=$('video'), cubesCanvas=$('cubes'), statusEl=$('status'), retry=$('retry');
 const isTouch=matchMedia('(pointer:coarse)').matches;
 const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
-let cubSize=1,cubSpin=1,cubTrail=1,cubSat=1.25,cubDens=150,cubBg=false;
+let cubSize=1,cubSpin=1,cubTrail=1,cubSat=1.25,cubDens=100,cubBg=false;
 function toast(t){statusEl.textContent=t;}
 const CUBES = (() => {
   const cv = cubesCanvas;
@@ -32,7 +33,8 @@ const CUBES = (() => {
   let W = 0, H = 0, cols = 0, rows = 0, N = 0, cs = 8, lastT = 0, lastVT = -1, maskT = -9, alphaMode = null, gi = 0, bgInit = false;
   let sc = null, sx = null, mc = null, mx = null;
   let R1, R2, R3, R4, WX, WY, WZ, RX, RY, RZ, SX, SY, SZ, TY, VR, A, E, ER, CR, CG, CB, TR, TG, TB, ML, PL, MA, BG, TMP;
-  let vaoC = null, vaoP = null, pm = null, mtex = null, mU = {}, MV = null, MB = null;
+  let vaoC = null, vaoP = null, vaoD = null, pm = null, mtex = null, mU = {}, MV = null, MB = null;
+  const MAXD = 700; let instD = null, nD = 0, FM = null, FMt = null, FT = null, FP = null, faceA = 0, faceT = -9, hasIris = false;
   const hx = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
   // ингредиенты: цвет, доля клеток, размер куска (в долях клетки), pea — шарик вместо кубика
   const ING = [
@@ -137,6 +139,34 @@ void main(){
     }
     return new Float32Array(out);
   }
+  function sprigGeom(){                             // веточка укропа: стебель вдоль Y (-0.5..0.5), перистые веточки, «зонтик» на конце
+    const out = [];
+    const nrm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+    const crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    function box(p, d, len, th){
+      d = nrm(d); const ref = Math.abs(d[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0]; const v = nrm(crs(d, ref)), w = crs(d, v);
+      const c = [p[0] + d[0] * len / 2, p[1] + d[1] * len / 2, p[2] + d[2] * len / 2];
+      const ax = [[d, len / 2], [v, th / 2], [w, th / 2]];
+      for (let a = 0; a < 3; a++) for (const s of [-1, 1]){
+        const [A, ha] = ax[a], [B, hb] = ax[(a + 1) % 3], [C, hc] = ax[(a + 2) % 3];
+        const n = [A[0] * s, A[1] * s, A[2] * s], f = [c[0] + n[0] * ha, c[1] + n[1] * ha, c[2] + n[2] * ha];
+        const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [f[0] + B[0] * hb * i + C[0] * hc * j, f[1] + B[1] * hb * i + C[1] * hc * j, f[2] + B[2] * hb * i + C[2] * hc * j]);
+        for (const k of [0, 1, 2, 0, 2, 3]) out.push(q[k][0], q[k][1], q[k][2], n[0], n[1], n[2]);
+      }
+    }
+    box([0, -0.5, 0], [0, 1, 0], 1.0, 0.11);
+    for (let k = 0; k < 7; k++){
+      const y = -0.42 + k * 0.115, len = 0.36 * (1 - k * 0.08), psi = k * 1.3, ph = 0.85;
+      for (const sg of [1, -1]){
+        const d = [sg * Math.sin(ph) * Math.cos(psi), Math.cos(ph), sg * Math.sin(ph) * Math.sin(psi)];
+        box([0, y, 0], d, len, 0.08);
+        const e = [d[0] * len, y + d[1] * len, d[2] * len], pr = [-Math.sin(psi), 0, Math.cos(psi)];
+        for (const t of [-1, 1]) box(e.map((v, i) => i === 1 ? v : v), nrm([d[0] + pr[0] * 0.8 * t, d[1] * 0.7, d[2] + pr[2] * 0.8 * t]), len * 0.45, 0.06);
+      }
+    }
+    for (let i = 0; i < 5; i++){ const an = (i - 2) * 0.45; box([0, 0.5, 0], [Math.sin(an) * Math.cos(i), Math.cos(an), Math.sin(an) * Math.sin(i)], 0.22, 0.07); }
+    return new Float32Array(out);
+  }
   function sphereGeom(){                            // шарик радиуса 0.5: позиция + нормаль
     const LA = 10, LO = 14, out = [];
     const P = (i, j) => { const th = Math.PI * i / LA, ph = 2 * Math.PI * j / LO; return [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)]; };
@@ -162,7 +192,7 @@ void main(){
         for (const [loc, n, off] of [[2, 4, 0], [3, 4, 16], [4, 3, 32], [5, 3, 44]]){ gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, n, gl.FLOAT, false, 56, off); gl.vertexAttribDivisor(loc, 1); }
         return {v, ib, count: geo.length / 6};
       };
-      vaoC = mkVAO(cubeGeom()); vaoP = mkVAO(sphereGeom());
+      vaoC = mkVAO(cubeGeom()); vaoP = mkVAO(sphereGeom()); vaoD = mkVAO(sprigGeom());
       pm = prog(BVS, MFS); for (const k of ['uM', 'uTexel', 'uGrid', 'uT']) mU[k] = gl.getUniformLocation(pm, k);
       mtex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, mtex);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -185,6 +215,7 @@ void main(){
     RX = new Float32Array(N); RY = new Float32Array(N); RZ = new Float32Array(N);
     for (let i = 0; i < N; i++){ RX[i] = (Math.random() - 0.5) * 0.9; RY[i] = (Math.random() - 0.5) * 0.9; RZ[i] = (Math.random() - 0.5) * 0.9; }   // лёгкий наклон кусочков
     SX = F(); SY = F(); SZ = F(); VR = F(); TY = new Uint8Array(N); MV = F(); MB = new Uint8Array(N);
+    FM = F(); FMt = F(); FT = new Float32Array(960); FP = new Float32Array(960); instD = new Float32Array(MAXD * 14); faceA = 0; faceT = -9; hasIris = false;
     for (let i = 0; i < N; i++){ TY[i] = pickIng(Math.random()); VR[i] = 0.92 + 0.16 * Math.random(); }
     A = F(); E = F(); ER = F(); CR = F(); CG = F(); CB = F(); TR = F(); TG = F(); TB = F(); ML = F(); PL = F(); MA = F(); BG = F(); TMP = F();
     G = new Float32Array(GN * GS); for (let g = 0; g < GN; g++){ G[g * GS + 11] = 1; G[g * GS + 12] = 0; }
@@ -206,6 +237,12 @@ void main(){
     if (alphaMode === null){ let amin = 255; for (let i = 0; i < N; i++) amin = Math.min(amin, d[i * 4 + 3]); alphaMode = amin < 250; }
     const c = alphaMode ? 3 : 0; for (let i = 0; i < N; i++) MA[i] = d[i * 4 + c] / 255;
     maskT = performance.now() / 1000;
+  }
+  function setFace(l){                               // точки лица из Face Mesh → пиксели экрана (с зеркалом, как и камера)
+    if (!l || !l.length || !cols || !video.videoWidth) return;
+    const vw = video.videoWidth, vh = video.videoHeight, [cx, cy, cw, ch] = crop(vw, vh), n = Math.min(l.length, 478);
+    for (let k = 0; k < n; k++){ FT[k * 2] = (cols - ((l[k].x * vw - cx) / cw) * cols) * cs; FT[k * 2 + 1] = ((l[k].y * vh - cy) / ch) * rows * cs; }
+    hasIris = l.length >= 478; faceT = performance.now() / 1000;
   }
   function blur2(src, dst, r){                       // быстрый бокс-блюр по сетке (два прохода)
     for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++){ let s = 0, n = 0; for (let k = -r; k <= r; k++){ const xx = x + k; if (xx >= 0 && xx < cols){ s += src[y * cols + xx]; n++; } } TMP[y * cols + x] = s / n; }
@@ -238,7 +275,7 @@ void main(){
     G[o + 8] = (Math.random() * 2 - 1) * 5; G[o + 9] = (Math.random() * 2 - 1) * 5; G[o + 10] = (Math.random() * 2 - 1) * 5;
     G[o + 11] = 0; G[o + 12] = (0.6 + Math.random() * 1.2) * (0.5 + 0.7 * cubTrail);
     G[o + 13] = g.c[0] * br; G[o + 14] = g.c[1] * br; G[o + 15] = g.c[2] * br;
-    G[o + 16] = cs * cubSize * g.s * (0.55 + 0.5 * Math.random()); G[o + 17] = g.pea ? 1 : 0;
+    G[o + 16] = cs * cubSize * g.s * (0.8 + 0.6 * Math.random()); G[o + 17] = g.pea ? 1 : 0;
   }
   function put(B, n, x, y, z, sx, sy, sz, rx, ry, rz, c, br){
     const o = n * 14;
@@ -246,15 +283,64 @@ void main(){
     B[o + 8] = rx; B[o + 9] = ry; B[o + 10] = rz; B[o + 11] = c[0] * br; B[o + 12] = c[1] * br; B[o + 13] = c[2] * br;
   }
 
+  /* ---------- лицо из веточек укропа ---------- */
+  const DILL = [hx('#2E6B33'), hx('#3F8040')];
+  const LM = {
+    eyeL: [33, 7, 163, 144, 145, 153, 154, 155, 133, 173, 157, 158, 159, 160, 161, 246],
+    eyeR: [362, 382, 381, 380, 374, 373, 390, 249, 263, 466, 388, 387, 386, 385, 384, 398],
+    browL: [[70, 46], [63, 53], [105, 52], [66, 65], [107, 55]], browR: [[336, 285], [296, 295], [334, 282], [293, 283], [300, 276]],
+    noseB: [168, 6, 197, 195, 5, 1], noseW: [129, 98, 2, 327, 358],
+    lipO: [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185],
+    lipI: [78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191],
+  };
+  const FCON = [[LM.eyeL, 1, 0.8], [LM.eyeR, 1, 0.8], [LM.browL, 0, 1.0], [LM.browR, 0, 1.0], [LM.noseB, 0, 0.9], [LM.noseW, 0, 0.8], [LM.lipO, 1, 1.0], [LM.lipI, 1, 0.7]];
+  const hs = x => { const s = Math.sin(x * 12.9898) * 43758.5453; return s - Math.floor(s); };
+  function buildFace(dt, t){
+    nD = 0; FMt.fill(0);
+    const present = t - faceT < 0.6;
+    if (present && faceA < 0.02) FP.set(FT);                                   // лицо только что появилось — без «подлёта»
+    faceA += ((present ? 1 : 0) - faceA) * (1 - Math.exp(-dt * (present ? 10 : 6)));
+    if (faceA < 0.02) return;
+    if (present){ const kk = 1 - Math.exp(-dt * 18); for (let k = 0; k < 960; k++) FP[k] += (FT[k] - FP[k]) * kk; }
+    const fw = Math.hypot(FP[234 * 2] - FP[454 * 2], FP[234 * 2 + 1] - FP[454 * 2 + 1]);
+    const Ls = cl(fw * 0.12, 2.2 * cs, 5 * cs);                                 // длина веточки зависит от размера лица
+    const pt = e => typeof e === 'number' ? [FP[e * 2], FP[e * 2 + 1]] : [(FP[e[0] * 2] + FP[e[1] * 2]) / 2, (FP[e[0] * 2 + 1] + FP[e[1] * 2 + 1]) / 2];
+    function mark(x, y, L){                                                     // вокруг веточки куски салата уменьшаются — виден майонез
+      const rr = L * 0.5 + cs * 1.6, c0 = Math.max(0, Math.floor((x - rr) / cs)), c1 = Math.min(cols - 1, Math.floor((x + rr) / cs)), r0 = Math.max(0, Math.floor((y - rr) / cs)), r1 = Math.min(rows - 1, Math.floor((y + rr) / cs));
+      for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++){ const v = (1 - sm(rr * 0.5, rr, Math.hypot((c + 0.5) * cs - x, (r + 0.5) * cs - y))) * faceA, q = r * cols + c; if (v > FMt[q]) FMt[q] = v; }
+    }
+    function sprig(x, y, tx, ty, L, seed){
+      if (nD >= MAXD) return;
+      const h1 = hs(seed), h2 = hs(seed + 13.7), s = L * faceA * (0.9 + 0.2 * h2);
+      put(instD, nD++, x, y, cs * 6, s, s, s, (h2 - 0.5) * 0.5, h1 * 6.283, Math.atan2(-tx, ty) + Math.sin(t * 1.6 + seed) * 0.05, DILL[h1 < 0.5 ? 0 : 1], 1);
+      mark(x, y, L);
+    }
+    FCON.forEach(([idx, closed, m], ci) => {
+      const P = idx.map(pt); if (closed) P.push(P[0]);
+      const cum = [0]; for (let k = 1; k < P.length; k++) cum.push(cum[k - 1] + Math.hypot(P[k][0] - P[k - 1][0], P[k][1] - P[k - 1][1]));
+      const tot = cum[cum.length - 1], L = Ls * m, sp = L * 0.62, n = Math.max(closed ? 4 : 2, Math.round(tot / sp));
+      const at = u => { u = closed ? ((u % tot) + tot) % tot : cl(u, 0, tot); let k = 1; while (k < cum.length - 1 && cum[k] < u) k++; const f = (u - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1); return [P[k - 1][0] + (P[k][0] - P[k - 1][0]) * f, P[k - 1][1] + (P[k][1] - P[k - 1][1]) * f]; };
+      for (let j = 0; j < n; j++){
+        const u = closed ? j / n * tot : (j + 0.5) / n * tot, a = at(u - sp * 0.3), b = at(u + sp * 0.3), c = at(u);
+        sprig(c[0], c[1], b[0] - a[0], b[1] - a[1], L, ci * 100 + j);
+      }
+    });
+    if (hasIris) for (const ic of [468, 473]) for (let q = 0; q < 4; q++){      // зрачки — звёздочка из коротких веточек
+      const an = q * Math.PI / 4; sprig(FP[ic * 2], FP[ic * 2 + 1], Math.cos(an), Math.sin(an), Ls * 0.55, 900 + ic + q);
+    }
+  }
+
   /* ---------- расчёт кадра → буферы инстансов (кубики и горошек) ---------- */
   function simulate(dt, t){
     const ks = cubSize, aU = 1 - Math.exp(-dt * 14), aD = 1 - Math.exp(-dt * 3.2), cK = 1 - Math.exp(-dt * 9), eDec = dt * 1.4, trail = cubTrail, spin = cubSpin;
     const rel = 1 - Math.exp(-dt * 2.5), H = Math.PI / 2;
     let nc = 0, np = 0;
+    buildFace(dt, t); const fk = 1 - Math.exp(-dt * 14);
     for (let i = 0; i < N; i++){
       const mt = sm(0.35, 0.65, MA[i]), aPrev = A[i], a = aPrev + (mt - aPrev) * (mt > aPrev ? aU : aD); A[i] = a;
       const e = Math.max(E[i] - eDec, ER[i]); E[i] = e;
       CR[i] += (TR[i] - CR[i]) * cK;
+      FM[i] += (FMt[i] - FM[i]) * fk;
       const cx = (i % cols + 0.5) * cs, cy = (Math.floor(i / cols) + 0.5) * cs;
       if (trail > 0){
         if (aPrev > 0.45 && a < aPrev - 0.06 && Math.random() < 0.5 * trail) spawn(cx, cy, i);                              // человек ушёл из ячейки
@@ -264,19 +350,19 @@ void main(){
       const k = sm(0.12, 0.7, e), w = spin * e * 6, rl = rel * (1 - k);
       SX[i] += WX[i] * w * dt; SY[i] += WY[i] * w * dt; SZ[i] += WZ[i] * w * dt;             // при движении кусочки крутятся,
       SX[i] += (Math.round(SX[i] / H) * H - SX[i]) * rl; SY[i] += (Math.round(SY[i] / H) * H - SY[i]) * rl; SZ[i] += (Math.round(SZ[i] / H) * H - SZ[i]) * rl;   // а в покое — возвращаются в «кубик»
-      const g = ING[TY[i]], sa = sm(0.04, 0.55, a), br = CR[i] * VR[i];
+      const g = ING[TY[i]], sa0 = sm(0.04, 0.55, a), sa = sa0 * (1 - 0.75 * FM[i]), br = CR[i] * VR[i];
       const px = cx + (R2[i] - 0.5) * cs * 0.9 + Math.sin(t * 7 + R4[i] * 40) * e * cs * 0.5;
       const py = cy + (R3[i] - 0.5) * cs * 0.9 + Math.cos(t * 6 + R1[i] * 30) * e * cs * 0.5;
       const pz = (R4[i] - 0.5) * cs * 2.4;
       if (g.pea){
-        const d = cs * ks * g.s * (0.8 + 0.4 * R1[i]) * sa;                                    // горошина
+        const d = cs * ks * g.s * (1.15 + 0.5 * R1[i]) * sa;                                    // горошина
         put(instP, np++, px, py, pz, d, d, d, RX[i] + SX[i], RY[i] + SY[i], RZ[i] + SZ[i], g.c, br);
       } else {
-        const ed = cs * ks * g.s * (1.55 + 0.5 * R1[i]) * sa;                                  // кубик
+        const ed = cs * ks * g.s * (2.0 + 0.7 * R1[i]) * sa;                                  // кубик
         put(inst, nc++, px, py, pz, ed * (0.9 + 0.2 * R2[i]), ed * (0.9 + 0.2 * R3[i]), ed * (0.9 + 0.2 * R4[i]), RX[i] + SX[i], RY[i] + SY[i], RZ[i] + SZ[i], g.c, br);
       }
-      const mb = cs * ks * 2.7 * sa, mbr = 0.8 + 0.2 * CR[i];                                   // майонез: кремовая масса под кусочками
-      put(instP, np++, cx + (R3[i] - 0.5) * cs * 0.6, cy + (R1[i] - 0.5) * cs * 0.6, -cs * 1.6, mb, mb * 0.9, mb * 0.6, RX[i], RY[i], RZ[i], MAYO, mbr);
+      const mb = cs * ks * 3.4 * sa0, mbr = 0.8 + 0.2 * CR[i];                                   // майонез: кремовая масса под кусочками
+      put(instP, np++, cx + (R3[i] - 0.5) * cs * 0.6, cy + (R1[i] - 0.5) * cs * 0.6, -cs * 2.2, mb, mb * 0.9, mb * 0.6, RX[i], RY[i], RZ[i], MAYO, mbr);
     }
     for (let g = 0; g < GN; g++){                    // осыпающиеся кусочки: падают, крутятся, исчезают
       const q = g * GS; if (G[q + 11] >= G[q + 12]) continue;
@@ -314,6 +400,7 @@ void main(){
     gl.uniform1i(mU.uM, 1); gl.uniform2f(mU.uTexel, 1 / cols, 1 / rows); gl.uniform2f(mU.uGrid, cols, rows); gl.uniform1f(mU.uT, performance.now() / 1000);
     gl.bindVertexArray(null); gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
+    if (nD){ gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.useProgram(pg); gl.uniform2f(uRes, W, H); drawSet(vaoD, instD, nD); }   // черты лица из укропа — поверх плёнки
   }
   function frame(t){
     if (!video.videoWidth) return;
@@ -325,7 +412,7 @@ void main(){
     else for (let i = 0; i < N; i++) ER[i] *= 0.9;
     simulate(dt, t); render();
   }
-  return {frame, reset, enter, setMask};
+  return {frame, reset, enter, setMask, setFace};
 })();
 
 let seg=null,segReady=false,lastCT=-1,started=false,failCount=0;
@@ -339,7 +426,7 @@ async function start(){
  try{
   const stream=await getCamera();video.srcObject=stream;await video.play();
   if(!video.videoWidth)await new Promise(r=>video.addEventListener('loadedmetadata',r,{once:true}));
-  started=true;statusEl.style.display='none';requestAnimationFrame(frame);loadSeg();
+  started=true;statusEl.style.display='none';requestAnimationFrame(frame);loadSeg();loadFace();
  }catch(e){statusEl.innerHTML='Камера недоступна: '+(e.message||e.name||e);retry.style.display='inline-block'}
 }
 async function loadSeg(){
@@ -350,10 +437,20 @@ async function loadSeg(){
   await seg.initialize();segReady=true;
  }catch(e){console.warn('Модель сегментации не загрузилась; используется резервное определение движения.',e)}
 }
+let face=null,faceReady=false,faceFail=0,faceTick=0;
+async function loadFace(){
+ try{
+  face=new FaceMesh({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/${f}`});
+  face.setOptions({maxNumFaces:1,refineLandmarks:true,minDetectionConfidence:0.5,minTrackingConfidence:0.5});
+  face.onResults(r=>CUBES.setFace(r.multiFaceLandmarks&&r.multiFaceLandmarks[0]||null));
+  await face.initialize();faceReady=true;
+ }catch(e){console.warn('Модель лица не загрузилась; черты из укропа не будут показаны.',e)}
+}
 async function segmentationLoop(){
  if(started&&video.readyState>=2&&video.currentTime!==lastCT){
   lastCT=video.currentTime;
   if(segReady&&failCount<3){try{await seg.send({image:video});failCount=0}catch(e){if(++failCount>=3)console.warn(e)}}
+  if(faceReady&&faceFail<3&&(++faceTick%2===0)){try{await face.send({image:video});faceFail=0}catch(e){if(++faceFail>=3)console.warn(e)}}
  }
  requestAnimationFrame(segmentationLoop);
 }
