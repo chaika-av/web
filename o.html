@@ -8,9 +8,10 @@
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{width:100%;height:100%;overflow:hidden;background:#0a0a0d;font-family:system-ui,sans-serif}
 #canvas{display:block;width:100%;height:100%}
-video{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none;left:-10px;top:-10px}
-#status{position:absolute;top:20px;left:20px;padding:14px 18px;background:rgba(0,0,0,.85);color:#fff;border-radius:10px;font-size:15px;z-index:10;max-width:90%}
-#retry{display:none;margin-top:10px;padding:9px 14px;background:#2a2a30;color:#fff;border:1px solid #555;border-radius:7px;cursor:pointer;font-size:14px}
+video{position:absolute;width:2px;height:2px;opacity:0;pointer-events:none;left:-10px;top:-10px}
+#status{position:absolute;top:20px;left:20px;padding:14px 18px;background:rgba(0,0,0,.85);color:#fff;border-radius:10px;font-size:15px;z-index:10;max-width:90%;line-height:1.5}
+#retry{display:none;margin-top:10px;padding:10px 16px;background:#2a2a30;color:#fff;border:1px solid #555;border-radius:8px;cursor:pointer;font-size:14px;font-family:inherit}
+#retry:hover{background:#3a3a40}
 </style>
 </head>
 <body>
@@ -26,124 +27,52 @@ const statusEl = document.getElementById('status');
 const retryBtn = document.getElementById('retry');
 const ctx = canvas.getContext('2d', {alpha:false});
 
-// Сегментация работает на уменьшенном кадре для скорости
-const segCanvas = document.createElement('canvas');
-const segCtx = segCanvas.getContext('2d', {willReadFrequently:true});
+// Отдельный canvas для обработки маски сегментации
+const maskCanvas = document.createElement('canvas');
+const maskCtx = maskCanvas.getContext('2d', {willReadFrequently:true});
 
 let segmentation = null;
 let segReady = false;
-let maskData = null;       // Uint8ClampedArray — маска сегментации
-let maskW = 0, maskH = 0;
 let lastVideoTime = -1;
 let started = false;
 
 // ---------- размеры ----------
 function resize(){
   const dpr = Math.min(devicePixelRatio || 1, 2);
-  canvas.width  = Math.round(innerWidth  * dpr);
+  canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   ctx.setTransform(dpr,0,0,dpr,0,0);
-  // маска — низкое разрешение, но пропорционально кадру
-  const vw = video.videoWidth || 640;
-  const vh = video.videoHeight || 480;
-  maskW = Math.max(2, Math.round(vw * 0.15));
-  maskH = Math.max(2, Math.round(vh * 0.15));
-  segCanvas.width = maskW;
-  segCanvas.height = maskH;
-}
-
-// ---------- цвета ингредиентов оливье ----------
-const ING = [
-  {c:'#E8D59A', w:0.34},   // картофель — крупные кубики
-  {c:'#75A94B', w:0.16},   // горошек / зелёный
-  {c:'#F4EBDD', w:0.12},   // яйцо — белок
-  {c:'#EFCB62', w:0.08},   // желток
-  {c:'#D99A91', w:0.15},   // колбаса / ветчина
-  {c:'#E98B35', w:0.07},   // морковь
-  {c:'#4F8754', w:0.08},   // огурец
-];
-const CUM = [];
-{ let s = 0; for (const i of ING){ s += i.w; CUM.push(s); } }
-
-function pickIng(r){
-  for (let k = 0; k < CUM.length; k++) if (r < CUM[k]) return ING[k].c;
-  return ING[0].c;
-}
-
-// ---------- детерминированный псевдослучай по координате ячейки ----------
-function hash(x, y){
-  let n = x * 374761393 + y * 668265263;
-  n = (n ^ (n >> 13)) * 1274126177;
-  return ((n ^ (n >> 16)) >>> 0) / 4294967296;
-}
-
-// ---------- отрисовка кадра ----------
-function draw(){
-  const W = innerWidth, H = innerHeight;
-  ctx.fillStyle = '#0a0a0d';
-  ctx.fillRect(0, 0, W, H);
-
-  if (maskData){
-    // размер одной «клеточки» салата
-    const cell = Math.max(6, Math.min(W, H) / 48);
-    const cols = Math.ceil(W / cell);
-    const rows = Math.ceil(H / cell);
-
-    for (let ry = 0; ry < rows; ry++){
-      for (let rx = 0; rx < cols; rx++){
-        // берём значение маски в этой точке (маска зеркалит по X, как selfie)
-        const mx = Math.floor((rx + 0.5) / cols * maskW);
-        const my = Math.floor((ry + 0.5) / rows * maskH);
-        const idx = (my * maskW + mx) * 4;
-        const a = maskData[idx + 3] / 255;   // альфа = «человек»
-
-        if (a < 0.45) continue;              // фон — рисуем только человека
-
-        const px = rx * cell, py = ry * cell;
-        const h1 = hash(rx, ry);
-        const color = pickIng(h1);
-
-        ctx.fillStyle = color;
-        if (h1 < 0.18){
-          // горошина — круг
-          ctx.beginPath();
-          ctx.arc(px + cell/2, py + cell/2, cell*0.42, 0, 6.283);
-          ctx.fill();
-        } else {
-          // кубик — со случайным небольшим поворотом
-          const rot = (hash(rx+7, ry+3) - 0.5) * 0.5;
-          ctx.save();
-          ctx.translate(px + cell/2, py + cell/2);
-          ctx.rotate(rot);
-          const s = cell * (0.78 + hash(rx+1, ry+9) * 0.18);
-          ctx.fillRect(-s/2, -s/2, s, s);
-          ctx.restore();
-        }
-      }
-    }
-  }
-
-  requestAnimationFrame(draw);
 }
 
 // ---------- доступ к камере ----------
 async function startCamera(){
   retryBtn.style.display = 'none';
   statusEl.textContent = 'Запрашиваем доступ к камере…';
+  
   try{
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode:'user', width:{ideal:1280}, height:{ideal:720} }
+      video: {
+        facingMode: 'user',
+        width: {ideal: innerWidth < 768 ? 960 : 1280},
+        height: {ideal: innerWidth < 768 ? 540 : 720}
+      }
     });
+    
     video.srcObject = stream;
     await video.play();
-    if(!video.videoWidth) await new Promise(r => video.addEventListener('loadedmetadata', r, {once:true}));
+    
+    if(!video.videoWidth){
+      await new Promise(r => video.addEventListener('loadedmetadata', r, {once:true}));
+    }
+    
     started = true;
     statusEl.style.display = 'none';
-    resizeCanvas();
+    resize();
     initSegmentation();
-    requestAnimationFrame(draw);
+    drawFrame();
+    
   }catch(e){
-    statusEl.innerHTML = 'Камера недоступна: ' + (e.message || e.name || e);
+    statusEl.innerHTML = 'Камера недоступна:<br>' + (e.message || e.name || e);
     retryBtn.style.display = 'inline-block';
   }
 }
@@ -154,34 +83,139 @@ async function initSegmentation(){
     segmentation = new SelfieSegmentation({
       locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/selfie_segmentation@0.1.1675465747/${f}`
     });
-    segmentation.setOptions({ modelSelection: 1, selfieMode: true });
-    segmentation.onResults(res => {
-      const src = res.segmentationMask;
-      segCtx.drawImage(src, 0, 0, maskW, maskH);
-      const img = segCtx.getImageData( 0, 0, maskW, maskH);
-      // MediaPipe отдаёт альфа-канал: высокий = человек.
-      // Перекладываем в maskData, чтобы draw читал по idx+3.
-      maskData = img.data;
+    
+    const isMobile = innerWidth < 768;
+    segmentation.setOptions({
+      modelSelection: isMobile ? 0 : 1,
+      selfieMode: true
     });
+    
+    segmentation.onResults(res => {
+      // MediaPipe возвращает маску в сегментационном canvas
+      const src = res.segmentationMask;
+      
+      // Масштабируем маску под размер основного canvas
+      maskCanvas.width = canvas.width;
+      maskCanvas.height = canvas.height;
+      maskCtx.drawImage(src, 0, 0, maskCanvas.width, maskCanvas.height);
+    });
+    
     await segmentation.initialize();
     segReady = true;
-    sendFrames();
+    processFrames();
+    
   }catch(e){
-    console.warn('Сегментация не загрузилась', e);
+    console.warn('Сегментация не загрузилась:', e);
   }
 }
 
-async function sendFrames(){
+// ---------- обработка кадров ----------
+async function processFrames(){
   if(!started) return;
+  
   if(video.readyState >= 2 && video.currentTime !== lastVideoTime){
     lastVideoTime = video.currentTime;
-    if(segReady){ try{ await segmentation.send({image:video}); }catch(e){} }
+    
+    if(segReady){
+      try{
+        await segmentation.send({image:video});
+      }catch(e){
+        console.error('Ошибка сегментации:', e);
+      }
+    }
   }
-  requestAnimationFrame(sendFrames);
+  
+  requestAnimationFrame(processFrames);
 }
 
+// ---------- отрисовка ----------
+function drawFrame(){
+  const W = canvas.width;
+  const H = canvas.height;
+  
+  // Тёмный фон
+  ctx.fillStyle = '#0a0a0d';
+  ctx.fillRect(0, 0, W, H);
+  
+  // Если есть маска сегментации — рисуем «салат» внутри контура человека
+  if(maskCanvas.width > 0 && maskCanvas.height > 0){
+    const imageData = maskCtx.getImageData(0, 0, maskCanvas.width, maskCanvas.height);
+    const data = imageData.data;
+    
+    // Размер одного кусочка оливье
+    const cellSize = Math.max(8, Math.min(W, H) / 40);
+    const cols = Math.ceil(W / cellSize);
+    const rows = Math.ceil(H / cellSize);
+    
+    for(let row = 0; row < rows; row++){
+      for(let col = 0; col < cols; col++){
+        // Позиция центра ячейки
+        const cx = (col + 0.5) * cellSize;
+        const cy = (row + 0.5) * cellSize;
+        
+        // Координата в маске сегментации
+        const mx = Math.floor(cx);
+        const my = Math.floor(cy);
+        
+        if(mx < 0 || mx >= maskCanvas.width || my < 0 || my >= maskCanvas.height) continue;
+        
+        // Индекс пикселя в маске (RGBA)
+        const idx = (my * maskCanvas.width + mx) * 4;
+        const alpha = data[idx + 3] / 255;
+        
+        // Рисуем только там, где сегментация видит человека
+        if(alpha < 0.5) continue;
+        
+        // Цвет ингредиента (детерминированный по позиции)
+        const hash = ((col * 374761393 + row * 668265263) ^ ((col * 374761393 + row * 668265263) >> 13)) >>> 0;
+        const ingType = (hash % 100) / 100;
+        
+        let color;
+        if(ingType < 0.34){
+          color = '#E8D59A'; // картофель
+        } else if(ingType < 0.50){
+          color = '#75A94B'; // горошек
+        } else if(ingType < 0.62){
+          color = '#F4EBDD'; // белок яйца
+        } else if(ingType < 0.70){
+          color = '#EFCB62'; // желток
+        } else if(ingType < 0.85){
+          color = '#D99A91'; // колбаса
+        } else if(ingType < 0.92){
+          color = '#E98B35'; // морковь
+        } else {
+          color = '#4F8754'; // огурец
+        }
+        
+        ctx.fillStyle = color;
+        
+        // Рисуем кусочек — либо квадрат, либо круг
+        if((hash >> 8) % 5 === 0){
+          // горошина (круг)
+          ctx.beginPath();
+          ctx.arc(cx, cy, cellSize * 0.4, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // кубик (квадрат со случайным поворотом)
+          const rot = ((hash >> 16) % 100 - 50) / 200;
+          ctx.save();
+          ctx.translate(cx, cy);
+          ctx.rotate(rot);
+          const size = cellSize * (0.75 + ((hash >> 24) % 20) / 100);
+          ctx.fillRect(-size/2, -size/2, size, size);
+          ctx.restore();
+        }
+      }
+    }
+  }
+  
+  requestAnimationFrame(drawFrame);
+}
+
+// ---------- инициализация ----------
 retryBtn.onclick = startCamera;
 addEventListener('resize', resize);
 startCamera();
 </script>
 </body>
+</html>
