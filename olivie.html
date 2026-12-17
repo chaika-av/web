@@ -349,22 +349,27 @@ void main(){
       put(instK, nK++, x, y, cs * 6, s, s, s, (h2 - 0.5) * 0.5, h1 * 6.283, Math.atan2(-tx, ty) + Math.sin(t * 1.6 + seed) * 0.05, DILL[h1 < 0.5 ? 0 : 1], 1);
       mark(x, y, L);
     }
-    for (const [ia, ib, sd] of [[33, 133, 1], [362, 263, 2]]){                  // глаза: три листа вдоль линии от уголка до уголка
+    let eyeL = 0;
+    for (const [ia, ib, sd] of [[33, 133, 1], [362, 263, 2]]){                  // глаза: три листа стоят вертикально в ряд от уголка до уголка
       let a = P(ia), b = P(ib); if (a[0] > b[0]){ const q = a; a = b; b = q; }
-      const dx = b[0] - a[0], dy = b[1] - a[1], W = Math.hypot(dx, dy), L = cl(W * 0.5, 2 * cs, 8 * cs);
-      for (let j = 0; j < 3; j++){ const u = 0.2 + 0.3 * j; leaf(a[0] + dx * u, a[1] + dy * u, dx, dy, L, sd * 10 + j); }
+      const dx = b[0] - a[0], dy = b[1] - a[1], W = Math.hypot(dx, dy) || 1, L = cl(W * 0.5, 2 * cs, 8 * cs), upx = dy / W, upy = -dx / W;   // up — «вверх» с учётом наклона головы
+      eyeL += L / 2;
+      for (let j = 0; j < 3; j++){ const u = 0.2 + 0.3 * j; leaf(a[0] + dx * u, a[1] + dy * u, upx, upy, L, sd * 10 + j); }
     }
-    {                                                                           // рот: несколько кусочков укропа вдоль внешнего контура губ
-      const Q = [61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185].map(P); Q.push(Q[0]);
-      const cum = [0]; for (let k = 1; k < Q.length; k++) cum.push(cum[k - 1] + Math.hypot(Q[k][0] - Q[k - 1][0], Q[k][1] - Q[k - 1][1]));
-      const tot = cum[cum.length - 1], mw = Math.hypot(P(61)[0] - P(291)[0], P(61)[1] - P(291)[1]), L = cl(mw * 0.28, 2 * cs, 6 * cs), sp = L * 0.7, n = Math.max(6, Math.round(tot / sp));
-      const at = u => { u = ((u % tot) + tot) % tot; let k = 1; while (k < cum.length - 1 && cum[k] < u) k++; const f = (u - cum[k - 1]) / ((cum[k] - cum[k - 1]) || 1); return [Q[k - 1][0] + (Q[k][0] - Q[k - 1][0]) * f, Q[k - 1][1] + (Q[k][1] - Q[k - 1][1]) * f]; };
-      for (let j = 0; j < n; j++){ const u = j / n * tot, a = at(u - sp * 0.3), b = at(u + sp * 0.3), c = at(u); dill(c[0], c[1], b[0] - a[0], b[1] - a[1], L, 50 + j); }
+    {                                                                           // рот: три листа тех же размеров, что в глазах, — улыбка  \___/
+      let a = P(61), b = P(291); if (a[0] > b[0]){ const q = a; a = b; b = q; }
+      const m1 = P(13), m2 = P(14), W = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, L = eyeL, ux = (b[0] - a[0]) / W, uy = (b[1] - a[1]) / W, vx = -uy, vy = ux;   // u — вдоль рта, v — вниз
+      const mx = ((a[0] + b[0]) / 2 + (m1[0] + m2[0]) / 2) / 2, my = ((a[1] + b[1]) / 2 + (m1[1] + m2[1]) / 2) / 2, cp = Math.cos(0.7), sp = Math.sin(0.7);
+      const lx = ux * cp + vx * sp, ly = uy * cp + vy * sp, rx = ux * cp - vx * sp, ry = uy * cp - vy * sp;
+      leaf(mx, my, ux, uy, L, 30);                                              // центр — горизонтально
+      leaf(mx - ux * L / 2 - lx * L / 2, my - uy * L / 2 - ly * L / 2, lx, ly, L, 31);   // левый — «\»
+      leaf(mx + ux * L / 2 + rx * L / 2, my + uy * L / 2 + ry * L / 2, rx, ry, L, 32);   // правый — «/»
     }
-    {                                                                           // нос: одна «палочка» — стебель петрушки от переносицы до основания носа
-      const a = P(6), b = P(2), dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) * 1.1 * faceA, th = Math.max(L * 0.11, 0.6 * cs * faceA);
-      put(instS, nS++, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, cs * 6, th, L, th, 0, 0, Math.atan2(-dx, dy), STEM, 1);
-      for (let k = 0; k < 4; k++) mark(a[0] + dx * (k + 0.5) / 4, a[1] + dy * (k + 0.5) / 4, L * 0.5);
+    {                                                                           // нос: короткая горизонтальная палочка (стебель петрушки) на уровне кончика носа
+      let a = P(129), b = P(358); if (a[0] > b[0]){ const q = a; a = b; b = q; }
+      const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) * 0.7 * faceA, th = Math.max(L * 0.16, 0.6 * cs * faceA), n1 = P(1), n2 = P(2), cx = (n1[0] + n2[0]) / 2, cy = (n1[1] + n2[1]) / 2;
+      put(instS, nS++, cx, cy, cs * 6, th, L, th, 0, 0, Math.atan2(-dx, dy), STEM, 1);
+      for (let k = 0; k < 3; k++){ const f = (k - 1) * 0.3; mark(cx + dx * f, cy + dy * f, L * 0.8); }
     }
   }
 
