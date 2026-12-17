@@ -361,22 +361,22 @@ void main(){
       const m1 = P(13), m2 = P(14), W = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, L = eyeL, ux = (b[0] - a[0]) / W, uy = (b[1] - a[1]) / W, vx = -uy, vy = ux;   // u — вдоль рта, v — вниз
       const mx = ((a[0] + b[0]) / 2 + (m1[0] + m2[0]) / 2) / 2, my = ((a[1] + b[1]) / 2 + (m1[1] + m2[1]) / 2) / 2, cp = Math.cos(0.7), sp = Math.sin(0.7);
       const lx = ux * cp + vx * sp, ly = uy * cp + vy * sp, rx = ux * cp - vx * sp, ry = uy * cp - vy * sp;
-      leaf(mx, my, ux, uy, L, 30);                                              // центр — горизонтально
-      leaf(mx - ux * L / 2 - lx * L / 2, my - uy * L / 2 - ly * L / 2, lx, ly, L, 31);   // левый — «\»
-      leaf(mx + ux * L / 2 + rx * L / 2, my + uy * L / 2 + ry * L / 2, rx, ry, L, 32);   // правый — «/»
+      leaf(mx - ux * L / 2, my - uy * L / 2, ux, uy, L, 30);                    // два листа в центре — горизонтально
+      leaf(mx + ux * L / 2, my + uy * L / 2, ux, uy, L, 33);
+      leaf(mx - ux * L - lx * L / 2, my - uy * L - ly * L / 2, lx, ly, L, 31);   // левый — наклонный
+      leaf(mx + ux * L + rx * L / 2, my + uy * L + ry * L / 2, rx, ry, L, 32);   // правый — наклонный
     }
     {                                                                           // нос: короткая горизонтальная палочка (стебель петрушки) на уровне кончика носа
       let a = P(129), b = P(358); if (a[0] > b[0]){ const q = a; a = b; b = q; }
       const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy) * 0.7 * faceA, th = Math.max(L * 0.16, 0.6 * cs * faceA), n1 = P(1), n2 = P(2), cx = (n1[0] + n2[0]) / 2, cy = (n1[1] + n2[1]) / 2;
       put(instS, nS++, cx, cy, cs * 6, th, L, th, 0, 0, Math.atan2(-dx, dy), STEM, 1);
-      for (let k = 0; k < 3; k++){ const f = (k - 1) * 0.3; mark(cx + dx * f, cy + dy * f, L * 0.8); }
     }
   }
 
   /* ---------- расчёт кадра → буферы инстансов (кубики и горошек) ---------- */
   function simulate(dt, t){
     const ks = cubSize, aU = 1 - Math.exp(-dt * 14), aD = 1 - Math.exp(-dt * 3.2), cK = 1 - Math.exp(-dt * 9), eDec = dt * 1.4, trail = cubTrail, spin = cubSpin;
-    const rel = 1 - Math.exp(-dt * 2.5), H = Math.PI / 2;
+    const rel = 1 - Math.exp(-dt * 2.5), HP = Math.PI / 2;
     let nc = 0, np = 0;
     buildFace(dt, t); const fk = 1 - Math.exp(-dt * 14);
     for (let i = 0; i < N; i++){
@@ -392,8 +392,8 @@ void main(){
       if (a < 0.04) continue;
       const k = sm(0.12, 0.7, e), w = spin * e * 6, rl = rel * (1 - k);
       SX[i] += WX[i] * w * dt; SY[i] += WY[i] * w * dt; SZ[i] += WZ[i] * w * dt;             // при движении кусочки крутятся,
-      SX[i] += (Math.round(SX[i] / H) * H - SX[i]) * rl; SY[i] += (Math.round(SY[i] / H) * H - SY[i]) * rl; SZ[i] += (Math.round(SZ[i] / H) * H - SZ[i]) * rl;   // а в покое — возвращаются в «кубик»
-      const g = ING[TY[i]], sa0 = sm(0.04, 0.55, a), sa = sa0 * (1 - 0.75 * FM[i]), br = CR[i] * VR[i];
+      SX[i] += (Math.round(SX[i] / HP) * HP - SX[i]) * rl; SY[i] += (Math.round(SY[i] / HP) * HP - SY[i]) * rl; SZ[i] += (Math.round(SZ[i] / HP) * HP - SZ[i]) * rl;   // а в покое — возвращаются в «кубик»
+      const g = ING[TY[i]], sa0 = sm(0.04, 0.55, a), sa = sa0 * (1 - 0.4 * FM[i]), br = CR[i] * VR[i];
       const px = cx + (R2[i] - 0.5) * cs * 0.9 + Math.sin(t * 7 + R4[i] * 40) * e * cs * 0.5;
       const py = cy + (R3[i] - 0.5) * cs * 0.9 + Math.cos(t * 6 + R1[i] * 30) * e * cs * 0.5;
       const pz = (R4[i] - 0.5) * cs * 2.4;
