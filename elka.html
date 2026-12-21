@@ -123,7 +123,7 @@ const backU={map:mirrorU.map,aspect:mirrorU.aspect,screen:{value:1}};
 const back=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:backU,depthTest:false,depthWrite:false,
 vertexShader:`varying vec2 p;void main(){p=position.xy;gl_Position=vec4(position.xy,0.,1.);}`,
 fragmentShader:`uniform sampler2D map;uniform float aspect,screen;varying vec2 p;
-void main(){float k=.62+.19*dot(p,p);                        // сферическое искажение: центр крупнее, края сжаты
+void main(){float k=.22+.78*pow(dot(p,p)*.5,.85);            // сильная линза: центр крупно, к краям всё сжимается
 vec2 cover=vec2(min(screen/aspect,1.),min(aspect/screen,1.)); // один кадр на весь экран, без повторов
 vec2 q=p*k*cover;
 vec3 col=texture2D(map,vec2(.5-.5*q.x,.5+.5*q.y)).rgb;
