@@ -127,11 +127,14 @@ void main(){float k=.62+.19*dot(p,p);                        // сферичес
 vec2 cover=vec2(min(screen/aspect,1.),min(aspect/screen,1.)); // один кадр на весь экран, без повторов
 vec2 q=p*k*cover;
 vec3 col=texture2D(map,vec2(.5-.5*q.x,.5+.5*q.y)).rgb;
-gl_FragColor=vec4(col*.45*(1.-.18*dot(p,p)),1.);}`}));
+gl_FragColor=vec4(col*.75*(1.-.18*dot(p,p)),1.);}`}));
 back.renderOrder=-1;back.frustumCulled=false;back.onBeforeRender=()=>{backU.screen.value=innerWidth/innerHeight};
 S.add(back);
 
-let asked=false;
+let asked=false,feed=null;
+const hint=document.createElement('p');hint.textContent='Нажмите на экран, чтобы включить камеру';
+hint.style.cssText='position:fixed;left:16px;right:16px;top:env(safe-area-inset-top,0px);text-align:center;opacity:.85;pointer-events:none';
+document.body.append(hint);
 function say(text){
   const note=document.createElement('p');note.textContent=text;
   note.style.cssText='position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));text-align:center';
@@ -148,9 +151,19 @@ async function startCamera(){
     video.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';   // iOS не обновляет кадры у видео вне страницы
     document.body.append(video);video.srcObject=stream;
     await video.play();
-    const tex=new THREE.VideoTexture(video);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
-    const fit=()=>{if(video.videoWidth)mirrorU.aspect.value=video.videoWidth/video.videoHeight};
-    video.onresize=fit;fit();mirrorU.map.value=tex;
+    // кадры копируются через canvas: VideoTexture на части телефонов остаётся чёрной
+    const frame=document.createElement('canvas'),q=frame.getContext('2d');
+    let tex=null;
+    feed=()=>{
+      if(video.readyState<2||!video.videoWidth)return;
+      if(!tex){
+        frame.width=640;frame.height=Math.round(640*video.videoHeight/video.videoWidth);
+        tex=new THREE.CanvasTexture(frame);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
+        mirrorU.aspect.value=frame.width/frame.height;mirrorU.map.value=tex;
+        hint.remove();
+      }
+      q.drawImage(video,0,0,frame.width,frame.height);tex.needsUpdate=true;
+    };
   }catch(e){
     asked=false;                                   // следующее нажатие попробует снова
     say('Камера не подключилась: '+(e.name&&e.name!=='Error'?e.name+'. ':'')+e.message);
@@ -205,6 +218,7 @@ R.setAnimationLoop(now=>{
   const half=dist*Math.tan(C.fov*Math.PI/360);   // половина высоты кадра
   const y=Math.max(half-.5,crown-half+.6);
   C.position.set(0,y+.7,dist);C.lookAt(0,y,0);
+  if(feed)feed();
   moveBalls(now);
   R.render(S,C);
 });
