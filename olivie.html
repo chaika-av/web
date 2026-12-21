@@ -403,10 +403,11 @@ void main(){
       leaf(mx - ux * L - lx * L / 2, my - uy * L - ly * L / 2, lx, ly, L, 31);   // левый — наклонный
       leaf(mx + ux * L + rx * L / 2, my + uy * L + ry * L / 2, rx, ry, L, 32);   // правый — наклонный
     }
-    {                                                                           // нос: короткая тёмная вертикальная палочка (стебель петрушки), чуть выше кончика носа
-      const a = P(6), b = P(2), t1 = P(1), dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1;
-      const L = len * 0.55 * faceA, th = Math.max(L * 0.16, 0.6 * cs * faceA), cx = t1[0] * 0.65 + a[0] * 0.35, cy = t1[1] * 0.65 + a[1] * 0.35;
-      put(instS, nS++, cx, cy, cs * 6, th, L, th, 0, 0, Math.atan2(-dx, dy), STEM, 1);    // ось палочки — вдоль носа, с учётом наклона головы
+    {                                                                           // нос: короткая тёмная горизонтальная палочка (стебель петрушки), чуть выше кончика носа
+      let w1 = P(129), w2 = P(358); if (w1[0] > w2[0]){ const q = w1; w1 = w2; w2 = q; }
+      const a = P(6), t1 = P(1), dx = w2[0] - w1[0], dy = w2[1] - w1[1], nw = Math.hypot(dx, dy) || 1;
+      const L = nw * 0.7 * faceA, th = Math.max(L * 0.16, 0.6 * cs * faceA), cx = t1[0] * 0.65 + a[0] * 0.35, cy = t1[1] * 0.65 + a[1] * 0.35;
+      put(instS, nS++, cx, cy, cs * 6, th, L, th, 0, 0, Math.atan2(-dx, dy), STEM, 1);    // ось палочки — поперёк носа, с учётом наклона головы
     }
   }
 
