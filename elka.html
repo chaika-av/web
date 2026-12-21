@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Растущая ёлка</title>
+<meta name="claude:search" content="Объёмная новогодняя ёлка, большая и плотная, в духе L-system из TouchDesigner. Она медленно и бесконечно растёт вверх, её можно вращать и нажатием вешать зеркальные шары. Светящаяся белая хвоя, огоньки и звезда на тёмном фоне.">
+<style>
+:root{color-scheme:dark}
+html,body{margin:0;height:100%;overflow:hidden;background:#0a0a16;color:#eef;font:15px system-ui,sans-serif}
+canvas{display:block;touch-action:none}
+</style>
+</head>
+<body>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const R=new THREE.WebGLRenderer({antialias:true});
+R.setPixelRatio(Math.min(devicePixelRatio,2));R.setClearColor(0x0a0a16);document.body.prepend(R.domElement);
+const S=new THREE.Scene(),C=new THREE.PerspectiveCamera(35,1,.1,100),T=new THREE.Group();S.add(T);
+const U={g:{value:0},t:{value:0},h:{value:800}};
+const V=(x,y,z)=>new THREE.Vector3(x,y,z),rnd=(a,b)=>a+Math.random()*(b-a);
+const GAP=.21,MAX=1.75,SPEED=.14;   // расстояние между ярусами, длина ветки, скорость роста
+const attr=(g,n,a,k)=>g.setAttribute(n,new THREE.Float32BufferAttribute(a,k));
+const vert=body=>`attribute vec3 col;attribute float birth,size;uniform float g,t,h,n;varying vec4 v;
+void main(){vec4 m=modelViewMatrix*vec4(position,1.);vec4 axis=modelViewMatrix*vec4(0.,position.y,0.,1.);
+float front=smoothstep(-1.2,1.2,m.z-axis.z);       // дальние ветки темнее ближних
+float k=smoothstep(birth,birth+.12,g);gl_Position=projectionMatrix*m;${body}}`;
+
+function template(){
+  const n={p:[],s:[],c:[]},l={p:[],s:[],c:[],z:[]};
+  const push=(set,p,b,c)=>{set.p.push(p.x,p.y,p.z);set.s.push(b);set.c.push(...c)};
+  function branch(o,dir,len,f0,level,bright){
+    const steps=Math.ceil(len/.03),p=o.clone(),d=dir.clone();let next=6;
+    for(let i=0;i<steps;i++){
+      const f=i/steps,along=f0+f*len/MAX*(1-f0*.3);
+      d.y+=(f>.6?.03:-.011);d.x+=rnd(-.028,.028);d.y+=rnd(-.016,.016);d.z+=rnd(-.028,.028);d.normalize();
+      const q=p.clone();p.addScaledVector(d,len/steps);
+      const glow=(.07+.93*Math.pow(Math.min(along,1),1.6))*bright;   // тёмное нутро, светлые концы
+      for(const k of [q,p])push(n,k,along*.85,[.65*glow,.65*glow,.66*glow]);   // стержень ветки
+      for(let j=0;j<(along<.2?1:4);j++){
+        const side=V(rnd(-1,1),rnd(-.6,.6),rnd(-1,1)).cross(d).normalize();
+        const e=side.multiplyScalar(.7).addScaledVector(d,.75).normalize().multiplyScalar(rnd(.11,.22)).add(p);
+        const L=Math.min(glow,1),c=[.1+.8*L,.1+.8*L,.11+.81*L];
+        push(n,p,along*.85,c);push(n,e,along*.85,c.map(x=>Math.min(x*1.3,1)));   // светлые кончики
+      }
+      if(along>.3&&Math.random()<.17){push(l,p.clone().add(V(rnd(-.11,.11),rnd(-.04,.13),rnd(-.11,.11))),along,[1,.93,.82]);l.z.push(.12)}
+      if(!level&&i===next&&f<.88){
+        next+=5;
+        for(const sg of [-1,1]){
+          const s=V(-d.z,0,d.x).normalize().multiplyScalar(sg*.8).addScaledVector(d,.65);s.y+=rnd(-.22,.22);
+          branch(p.clone(),s.normalize(),len*(1-f)*.38+.05,along,1,bright);
+        }
+      }
+    }
+  }
+  const count=6;
+  for(let j=0;j<count;j++){
+    const a=j/count*6.283+rnd(-.33,.33);
+    branch(V(0,rnd(-.1,.1),0),V(Math.cos(a),rnd(-.11,.26),Math.sin(a)).normalize(),MAX*rnd(.72,1.14),0,0,j%2?.7:1.15);
+  }
+  const ng=new THREE.BufferGeometry(),lg=new THREE.BufferGeometry();
+  attr(ng,'position',n.p,3);attr(ng,'birth',n.s,1);attr(ng,'col',n.c,3);
+  attr(lg,'position',l.p,3);attr(lg,'birth',l.s,1);attr(lg,'col',l.c,3);attr(lg,'size',l.z,1);
+  return {ng,lg};
+}
+const templates=Array.from({length:6},template);
+
+const common={transparent:true,depthWrite:false,blending:THREE.AdditiveBlending};
+const tiers=Array.from({length:50},()=>{
+  const uni={n:{value:1},g:{value:0},t:U.t,h:U.h},group=new THREE.Group();
+  const lines=new THREE.LineSegments(templates[0].ng,new THREE.ShaderMaterial({...common,uniforms:uni,
+    vertexShader:vert(`gl_Position=projectionMatrix*m;v=vec4(col*(.35+.65*front),.62*k);`),
+    fragmentShader:`varying vec4 v;void main(){gl_FragColor=v;}`,blending:THREE.NormalBlending}));
+  const dots=new THREE.Points(templates[0].lg,new THREE.ShaderMaterial({...common,uniforms:uni,
+    vertexShader:vert(`v=vec4(col,(.3+.7*front)*(.92+.08*sin(t*1.3+position.x*40.+position.z*23.)));gl_PointSize=size*h/-axis.z*step(.001,k);v.a*=k*(.2+.8*n*n);`),
+    fragmentShader:`varying vec4 v;void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;float core=exp(-r*r*38.),halo=exp(-r*r*5.)*(1.-r);gl_FragColor=vec4(v.rgb,v.a*(.9*core+.45*halo));}`}));
+  lines.frustumCulled=dots.frustumCulled=false;
+  group.add(lines,dots);T.add(group);
+  return {group,lines,dots,uni,i:-1};
+});
+
+
+
+const cv=document.createElement('canvas');cv.width=cv.height=256;
+const x=cv.getContext('2d'),gr=x.createRadialGradient(128,128,0,128,128,128);
+gr.addColorStop(0,'#fff');gr.addColorStop(.12,'#f4f4f4');gr.addColorStop(.4,'#ffffff33');gr.addColorStop(1,'#0000');
+x.fillStyle=gr;x.fillRect(0,0,256,256);x.translate(128,128);x.fillStyle='#fff';
+for(let i=0;i<8;i++){x.beginPath();x.moveTo(-6,0);x.lineTo(0,i%2?-70:-125);x.lineTo(6,0);x.fill();x.rotate(Math.PI/4)}
+const star=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(cv),blending:THREE.AdditiveBlending,depthWrite:false}));
+T.add(star);
+
+let dist=12,rot=0,drag=null,crown=12,last=performance.now();
+const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
+function size(){
+  const w=innerWidth,h=innerHeight;R.setSize(w,h);C.aspect=w/h;C.updateProjectionMatrix();
+  const tn=Math.tan(C.fov*Math.PI/360);dist=Math.max(2.5/tn,1.75/(tn*C.aspect));
+  U.h.value=h*R.getPixelRatio()/(2*tn);
+}
+addEventListener('resize',size);size();
+const el=R.domElement;
+el.onpointerdown=e=>{drag=e.clientX;el.setPointerCapture(e.pointerId)};
+el.onpointermove=e=>{if(drag!==null){rot+=(e.clientX-drag)*.008;drag=e.clientX}};
+el.onpointerup=el.onpointercancel=()=>drag=null;
+// зеркальные шары по нажатию
+// картинка-заглушка, пока камера не включена
+const stub=document.createElement('canvas');stub.width=stub.height=256;
+{const q=stub.getContext('2d'),gr=q.createLinearGradient(0,0,0,256);
+ gr.addColorStop(0,'#c4cade');gr.addColorStop(.5,'#363b52');gr.addColorStop(1,'#0a0a14');q.fillStyle=gr;q.fillRect(0,0,256,256);
+ for(let k=0;k<40;k++){q.fillStyle='#fff6e6';q.beginPath();q.arc(rnd(0,256),rnd(0,256),rnd(1,5),0,7);q.fill()}}
+const mirrorU={map:{value:new THREE.CanvasTexture(stub)},aspect:{value:1}};
+const ballG=new THREE.SphereGeometry(1,48,32);                  // гладкий шар
+const ballM=new THREE.ShaderMaterial({uniforms:mirrorU,
+vertexShader:`varying vec3 n;void main(){n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+fragmentShader:`uniform sampler2D map;uniform float aspect;varying vec3 n;
+void main(){vec3 m=normalize(n);vec2 q=m.xy/(m.z+.75)*.64;       // выпуклое зеркало
+vec2 uv=vec2(.5-q.x/max(aspect,1.),.5+q.y*min(aspect,1.));
+vec3 col=texture2D(map,uv).rgb;float rim=pow(1.-max(m.z,0.),3.);
+float spot=pow(max(dot(m,normalize(vec3(-.4,.6,.7))),0.),60.);
+gl_FragColor=vec4(col*(1.-.45*rim)+rim*.3+spot*.7,1.);}`});
+
+// сферическая панорама из камеры вокруг ёлки
+const backU={map:mirrorU.map,aspect:mirrorU.aspect,screen:{value:1},yaw:{value:0}};
+const back=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:backU,depthTest:false,depthWrite:false,
+vertexShader:`varying vec2 p;void main(){p=position.xy;gl_Position=vec4(position.xy,0.,1.);}`,
+fragmentShader:`uniform sampler2D map;uniform float aspect,screen,yaw;varying vec2 p;
+float fold(float a){return abs(mod(a,2.)-1.);}              // зеркальный повтор: без швов
+void main(){vec3 d=normalize(vec3(p.x*screen*.72,p.y*.72,-1.));   // луч взгляда изнутри сферы
+float lon=atan(d.x,-d.z)+yaw,lat=asin(d.y);
+float u=fold(lon/1.5708+.5),v=1.-fold(lat/1.5708*aspect+.5);
+vec3 col=texture2D(map,vec2(u,v)).rgb;
+gl_FragColor=vec4(col*.45,1.);}                               // приглушено, чтобы ёлка читалась
+`}));
+back.renderOrder=-1;back.frustumCulled=false;back.onBeforeRender=()=>{backU.screen.value=innerWidth/innerHeight;backU.yaw.value=T.rotation.y};
+S.add(back);
+
+let asked=false;
+async function startCamera(){
+  if(asked)return;asked=true;
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;
+    await video.play();
+    const tex=new THREE.VideoTexture(video);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
+    mirrorU.map.value=tex;
+    video.onresize=()=>mirrorU.aspect.value=video.videoWidth/video.videoHeight;video.onresize();
+  }catch(e){
+    const note=document.createElement('p');note.textContent='Камера недоступна, в шарах пока нет отражения комнаты';
+    note.style.cssText='position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));text-align:center;opacity:.8';
+    document.body.append(note);setTimeout(()=>note.remove(),4000);
+  }
+}
+const balls=[],SIZE=.2;
+const scAt=age=>.12+.88*Math.sin(Math.min((age+.22)/4.6,1)*Math.PI/2);
+function hang(cx,cy){
+  startCamera();
+  C.updateMatrixWorld();
+  const dir=new THREE.Vector3(cx/innerWidth*2-1,1-cy/innerHeight*2,.5).unproject(C).sub(C.position).normalize();
+  for(let k=Math.max(0,dist-4);k<dist+3;k+=.03){
+    const p=C.position.clone().addScaledVector(dir,k),age=crown-p.y;
+    if(age<0||Math.hypot(p.x,p.z)>MAX*.95*scAt(age))continue;   // ищем поверхность кроны
+    const m=new THREE.Mesh(ballG,ballM);T.updateMatrixWorld();T.worldToLocal(p);
+    T.add(m);balls.push({m,x:p.x,y:p.y,z:p.z,sc:scAt(age),born:performance.now()});
+    if(navigator.vibrate)navigator.vibrate(12);
+    return;
+  }
+}
+let down=null;
+el.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+el.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<10)hang(e.clientX,e.clientY);down=null});
+function moveBalls(now){
+  for(const b of balls){
+    const k=scAt(crown-b.y)/b.sc,a=(now-b.born)/1000;    // шар едет наружу вместе с растущей веткой
+    b.m.position.set(b.x*k,b.y,b.z*k);
+    b.m.scale.setScalar(SIZE*(1-Math.pow(1-Math.min(a/.6,1),3)));   // плавное появление
+  }
+  while(balls.length&&(balls.length>80||crown-balls[0].y>10))T.remove(balls.shift().m);
+}
+R.setAnimationLoop(now=>{
+  const dt=Math.min((now-last)/1000,.05);last=now;
+  if(!still)crown+=dt*SPEED;else crown=Math.max(crown,9);
+  U.t.value=now/1000;
+  const newest=Math.floor(crown/GAP);
+  for(let i=Math.max(0,newest-tiers.length+1);i<=newest;i++){
+    const o=tiers[i%tiers.length];
+    if(o.i!==i){o.i=i;const q=templates[i%templates.length];o.lines.geometry=q.ng;o.dots.geometry=q.lg;
+      o.group.position.y=i*GAP;o.group.rotation.y=i*2.4}
+  }
+  for(const o of tiers){
+    const age=crown-o.i*GAP;o.group.visible=o.i>=0&&age>0;
+    const w=Math.min((age+.22)/4.6,1);
+    o.uni.g.value=Math.min(.6+age/GAP*.7,1.3)   // ярус сразу целый, растёт только размер;
+    const sc=.12+.88*Math.sin(w*Math.PI/2);
+    o.group.scale.setScalar(sc);o.uni.n.value=sc;   // наверху огоньки тусклее, чтобы не слипались
+  }
+  star.position.y=crown+.13;star.scale.setScalar(.55*(1+.05*Math.sin(now/900)));
+  if(drag===null&&!still)rot+=dt*.045;
+  T.rotation.y=rot;
+  const half=dist*Math.tan(C.fov*Math.PI/360);   // половина высоты кадра
+  const y=Math.max(half-.5,crown-half+.6);
+  C.position.set(0,y+.7,dist);C.lookAt(0,y,0);
+  moveBalls(now);
+  R.render(S,C);
+});
+</script>
+</body>
+</html>
