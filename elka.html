@@ -119,34 +119,41 @@ float spot=pow(max(dot(m,normalize(vec3(-.4,.6,.7))),0.),60.);
 gl_FragColor=vec4(col*(1.-.45*rim)+rim*.3+spot*.7,1.);}`});
 
 // сферическая панорама из камеры вокруг ёлки
-const backU={map:mirrorU.map,aspect:mirrorU.aspect,screen:{value:1},yaw:{value:0}};
+const backU={map:mirrorU.map,aspect:mirrorU.aspect,screen:{value:1}};
 const back=new THREE.Mesh(new THREE.PlaneGeometry(2,2),new THREE.ShaderMaterial({uniforms:backU,depthTest:false,depthWrite:false,
 vertexShader:`varying vec2 p;void main(){p=position.xy;gl_Position=vec4(position.xy,0.,1.);}`,
-fragmentShader:`uniform sampler2D map;uniform float aspect,screen,yaw;varying vec2 p;
-float fold(float a){return abs(mod(a,2.)-1.);}              // зеркальный повтор: без швов
-void main(){vec3 d=normalize(vec3(p.x*screen*.72,p.y*.72,-1.));   // луч взгляда изнутри сферы
-float lon=atan(d.x,-d.z)+yaw,lat=asin(d.y);
-float u=fold(lon/1.5708+.5),v=1.-fold(lat/1.5708*aspect+.5);
-vec3 col=texture2D(map,vec2(u,v)).rgb;
-gl_FragColor=vec4(col*.45,1.);}                               // приглушено, чтобы ёлка читалась
-`}));
-back.renderOrder=-1;back.frustumCulled=false;back.onBeforeRender=()=>{backU.screen.value=innerWidth/innerHeight;backU.yaw.value=T.rotation.y};
+fragmentShader:`uniform sampler2D map;uniform float aspect,screen;varying vec2 p;
+void main(){float k=.62+.19*dot(p,p);                        // сферическое искажение: центр крупнее, края сжаты
+vec2 cover=vec2(min(screen/aspect,1.),min(aspect/screen,1.)); // один кадр на весь экран, без повторов
+vec2 q=p*k*cover;
+vec3 col=texture2D(map,vec2(.5-.5*q.x,.5+.5*q.y)).rgb;
+gl_FragColor=vec4(col*.45*(1.-.18*dot(p,p)),1.);}`}));
+back.renderOrder=-1;back.frustumCulled=false;back.onBeforeRender=()=>{backU.screen.value=innerWidth/innerHeight};
 S.add(back);
 
 let asked=false;
+function say(text){
+  const note=document.createElement('p');note.textContent=text;
+  note.style.cssText='position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));text-align:center';
+  document.body.append(note);setTimeout(()=>note.remove(),9000);
+}
 async function startCamera(){
   if(asked)return;asked=true;
   try{
+    if(!window.isSecureContext)throw new Error('страница открыта не по https');
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('этот браузер не даёт доступ к камере (откройте в Safari или Chrome)');
     const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
-    const video=document.createElement('video');video.muted=true;video.playsInline=true;video.srcObject=stream;
+    const video=document.createElement('video');
+    video.muted=true;video.autoplay=true;video.setAttribute('playsinline','');
+    video.style.cssText='position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none';   // iOS не обновляет кадры у видео вне страницы
+    document.body.append(video);video.srcObject=stream;
     await video.play();
     const tex=new THREE.VideoTexture(video);tex.minFilter=THREE.LinearFilter;tex.generateMipmaps=false;
-    mirrorU.map.value=tex;
-    video.onresize=()=>mirrorU.aspect.value=video.videoWidth/video.videoHeight;video.onresize();
+    const fit=()=>{if(video.videoWidth)mirrorU.aspect.value=video.videoWidth/video.videoHeight};
+    video.onresize=fit;fit();mirrorU.map.value=tex;
   }catch(e){
-    const note=document.createElement('p');note.textContent='Камера недоступна, в шарах пока нет отражения комнаты';
-    note.style.cssText='position:fixed;left:16px;right:16px;bottom:calc(16px + env(safe-area-inset-bottom,0px));text-align:center;opacity:.8';
-    document.body.append(note);setTimeout(()=>note.remove(),4000);
+    asked=false;                                   // следующее нажатие попробует снова
+    say('Камера не подключилась: '+(e.name&&e.name!=='Error'?e.name+'. ':'')+e.message);
   }
 }
 const balls=[],SIZE=.2;
