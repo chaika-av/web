@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Растущая ёлка</title>
-<meta name="claude:search" content="Объёмная новогодняя ёлка, большая и плотная, в духе L-system из TouchDesigner. Она медленно и бесконечно растёт вверх, её можно вращать, а вокруг летают планеты. Светящаяся белая хвоя, огоньки и звезда на тёмном фоне.">
+<meta name="claude:search" content="Объёмная новогодняя ёлка, большая и плотная, в духе L-system из TouchDesigner. Она медленно и бесконечно растёт вверх, её можно вращать, а вокруг летают планеты, на которые по нажатию переносятся лица с камеры. Светящаяся белая хвоя, огоньки и звезда на тёмном фоне.">
 <style>
 :root{color-scheme:dark}
 html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#eef;font:15px system-ui,sans-serif}
@@ -81,18 +81,24 @@ const tiers=Array.from({length:50},()=>{
 
 
 
-// объёмная звезда из огоньков
-const sp=[];
-{const tip=i=>{const a=i*Math.PI/5+Math.PI/2,l=i%2?.15:.38;return V(Math.cos(a)*l,Math.sin(a)*l,0)};
- const front=V(0,0,.13),back=V(0,0,-.13);
- const edge=(a,b,n)=>{for(let j=0;j<n;j++){const q=a.clone().lerp(b,j/n);sp.push(q.x,q.y,q.z)}};
- for(let i=0;i<10;i++){edge(tip(i),tip(i+1),7);for(const c of [front,back])edge(tip(i),c,i%2?4:8)}
- sp.push(0,0,.13,0,0,-.13);}
-const sg=new THREE.BufferGeometry();attr(sg,'position',sp,3);
-const star=new THREE.Points(sg,new THREE.ShaderMaterial({uniforms:{h:U.h},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
-vertexShader:`uniform float h;void main(){vec4 m=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*m;gl_PointSize=.11*h/-m.z;}`,
-fragmentShader:`void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;
-gl_FragColor=vec4(1.,.95,.86,exp(-r*r*30.)+.35*exp(-r*r*5.)*(1.-r));}`}));
+// абстрактная звезда: облако искр без контура
+const sp=[],ss=[];
+const spark=(q,size)=>{sp.push(q.x,q.y,q.z);ss.push(size)};
+const any=()=>V(rnd(-1,1),rnd(-1,1),rnd(-1,1)).normalize();
+for(let i=0;i<120;i++)spark(any().multiplyScalar(Math.pow(Math.random(),2)*.17),rnd(.04,.1));   // плотное ядро
+for(let i=0;i<17;i++){                                          // неровные лучи разной длины
+  const d=any(),len=rnd(.2,.55);
+  for(let j=0;j<22;j++){
+    const f=Math.pow(Math.random(),1.4);
+    spark(d.clone().multiplyScalar(f*len).add(any().multiplyScalar(.012+.05*f*Math.random())),rnd(.025,.085)*(1-.6*f));
+  }
+}
+const sg=new THREE.BufferGeometry();attr(sg,'position',sp,3);attr(sg,'size',ss,1);
+const star=new THREE.Points(sg,new THREE.ShaderMaterial({uniforms:{h:U.h,t:U.t},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
+vertexShader:`attribute float size;uniform float h,t;varying float tw;void main(){tw=.7+.3*sin(t*2.+position.x*50.+position.y*31.);
+vec4 m=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*m;gl_PointSize=size*h/-m.z;}`,
+fragmentShader:`varying float tw;void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;
+gl_FragColor=vec4(1.,.95,.86,(exp(-r*r*14.)*.75+.2*exp(-r*r*3.)*(1.-r))*tw);}`}));
 star.frustumCulled=false;T.add(star);
 
 let dist=12,rot=0,drag=null,crown=12,last=performance.now();
@@ -118,15 +124,17 @@ function skin(base,band){
 const ballG=new THREE.SphereGeometry(1,32,20);
 const planets=[['#c8643c','#5a2418',.13],['#3f74c9','#cfe6ff',.16],['#d9b382','#8a5a32',.24,true],['#8b8f99','#3a3d45',.09],
   ['#5fb7b0','#e6fffb',.13],['#7a55b8','#e3c8ff',.1,true],['#e0c9a0','#b06a3a',.18]].map(([base,band,r,ring],i,all)=>{
-  const m=new THREE.Mesh(ballG,new THREE.ShaderMaterial({uniforms:{map:{value:skin(base,band)}},
+  const m=new THREE.Mesh(ballG,new THREE.ShaderMaterial({uniforms:{map:{value:skin(base,band)},face:{value:null},has:{value:0}},
     vertexShader:`varying vec3 n;varying vec2 st;void main(){st=uv;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`uniform sampler2D map;varying vec3 n;varying vec2 st;void main(){vec3 m=normalize(n);
-    float l=max(dot(m,normalize(vec3(-.6,.5,.6))),0.);gl_FragColor=vec4(texture2D(map,st).rgb*(.14+1.05*l)+pow(1.-max(m.z,0.),3.)*.14,1.);}`}));
+    fragmentShader:`uniform sampler2D map,face;uniform float has;varying vec3 n;varying vec2 st;void main(){vec3 m=normalize(n);
+    float l=max(dot(m,normalize(vec3(-.6,.5,.6))),0.);vec3 skin=texture2D(map,st).rgb,c=skin*(.14+1.05*l)+pow(1.-max(m.z,0.),3.)*.14;
+    if(has>.5){vec3 f=texture2D(face,.5+m.xy*.5).rgb*(.72+.4*l);c=mix(f,skin,smoothstep(.55,.04,m.z));}   // лицо смотрит на зрителя
+    gl_FragColor=vec4(c,1.);}`}));
   m.scale.setScalar(r);
   if(ring){const g=new THREE.Mesh(new THREE.RingGeometry(1.4,2.1,48),new THREE.MeshBasicMaterial({color:base,side:THREE.DoubleSide,transparent:true,opacity:.5,depthWrite:false}));
     g.rotation.x=1.25;m.add(g)}
   S.add(m);
-  return {m,orbit:1.45+(i%4)*.28,a:i*2.4,speed:rnd(.1,.2)*(i%5?1:.7),h:-2.4+4.6*((i*3)%all.length)/(all.length-1),tilt:rnd(.12,.4)};
+  return {m,r,orbit:1.45+(i%4)*.28,a:i*2.4,speed:rnd(.1,.2)*(i%5?1:.7),h:-2.4+4.6*((i*3)%all.length)/(all.length-1),tilt:rnd(.12,.4)};
 });
 function movePlanets(y,dt){
   for(const o of planets){
@@ -135,6 +143,36 @@ function movePlanets(y,dt){
     o.m.rotation.y+=dt*.3;
   }
 }
+
+// лица с камеры на планетах: снимок остаётся на устройстве
+const hint=document.createElement('p');
+hint.style.cssText='position:fixed;left:16px;right:16px;top:env(safe-area-inset-top,0px);text-align:center;opacity:.85;pointer-events:none';
+hint.textContent='Нажмите, чтобы включить камеру';document.body.append(hint);
+let video=null,busy=false,next=0,down=null;
+async function startCamera(){
+  if(busy)return;busy=true;
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('откройте страницу по https в Safari или Chrome');
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
+    const v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.srcObject=stream;
+    v.style.cssText='position:fixed;left:calc(50% - 55px);bottom:calc(16px + env(safe-area-inset-bottom,0px));width:110px;height:110px;border-radius:50%;object-fit:cover;transform:scaleX(-1);border:2px solid #fff8;pointer-events:none';
+    document.body.append(v);await v.play();video=v;
+    hint.textContent='Лицо в круг и нажмите на экран';
+  }catch(e){hint.textContent='Камера не подключилась: '+e.message}
+  busy=false;
+}
+function snap(){
+  if(!video.videoWidth)return;
+  const w=video.videoWidth,h=video.videoHeight,side=Math.min(w,h)*.75;
+  const c=document.createElement('canvas');c.width=c.height=256;const q=c.getContext('2d');
+  q.translate(256,0);q.scale(-1,1);                       // как в зеркале
+  q.drawImage(video,(w-side)/2,(h-side)/2,side,side,0,0,256,256);
+  const o=planets[next++%planets.length],u=o.m.material.uniforms,tex=new THREE.CanvasTexture(c);
+  if(u.face.value)u.face.value.dispose();
+  u.face.value=tex;u.has.value=1;o.m.scale.setScalar(Math.max(o.r*1.5,.2));
+}
+el.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
+el.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<10){video?snap():startCamera()}down=null});
 
 R.setAnimationLoop(now=>{
   const dt=Math.min((now-last)/1000,.05);last=now;
