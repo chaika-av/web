@@ -132,11 +132,12 @@ function skin(base,band){
 const ballG=new THREE.SphereGeometry(1,32,20);
 const planets=[['#c8643c','#5a2418',.13],['#3f74c9','#cfe6ff',.16],['#d9b382','#8a5a32',.24,true],['#8b8f99','#3a3d45',.09],
   ['#5fb7b0','#e6fffb',.13],['#7a55b8','#e3c8ff',.1,true],['#e0c9a0','#b06a3a',.18]].map(([base,band,r,ring],i,all)=>{
-  const m=new THREE.Mesh(ballG,new THREE.ShaderMaterial({uniforms:{map:{value:skin(base,band)},face:{value:null},has:{value:0}},
+  const m=new THREE.Mesh(ballG,new THREE.ShaderMaterial({uniforms:{map:{value:skin(base,band)},face:{value:null},has:{value:0},sway:{value:0}},
     vertexShader:`varying vec3 n;varying vec2 st;void main(){st=uv;n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-    fragmentShader:`uniform sampler2D map,face;uniform float has;varying vec3 n;varying vec2 st;void main(){vec3 m=normalize(n);
+    fragmentShader:`uniform sampler2D map,face;uniform float has,sway;varying vec3 n;varying vec2 st;void main(){vec3 m=normalize(n);
     float l=max(dot(m,normalize(vec3(-.6,.5,.6))),0.);vec3 skin=texture2D(map,st).rgb,c=skin*(.14+1.05*l)+pow(1.-max(m.z,0.),3.)*.14;
-    if(has>.5){vec3 f=texture2D(face,.5+m.xy*.5).rgb*(.72+.4*l);c=mix(f,skin,smoothstep(.55,.04,m.z));}   // лицо смотрит на зрителя
+    if(has>.5){float lon=atan(m.x,m.z)+sway,lat=asin(clamp(m.y,-1.,1.));       // лицо обтягивает весь шар
+      c=texture2D(face,vec2(.5+lon/3.6,.5+lat/3.14159)).rgb*(.45+.65*l)+pow(1.-max(m.z,0.),3.)*.12;}
     gl_FragColor=vec4(c,1.);}`}));
   m.scale.setScalar(r);
   if(ring){const g=new THREE.Mesh(new THREE.RingGeometry(1.4,2.1,48),new THREE.MeshBasicMaterial({color:base,side:THREE.DoubleSide,transparent:true,opacity:.5,depthWrite:false}));
@@ -149,6 +150,7 @@ function movePlanets(y,dt){
     if(!still)o.a+=dt*o.speed;
     o.m.position.set(Math.cos(o.a)*o.orbit,y+o.h+Math.sin(o.a)*o.tilt,Math.sin(o.a)*o.orbit);
     o.m.rotation.y+=dt*.12;
+    o.m.material.uniforms.sway.value=.35*Math.sin(o.a*3.);
   }
 }
 
@@ -156,16 +158,16 @@ function movePlanets(y,dt){
 const hint=document.createElement('p');
 hint.style.cssText='position:fixed;left:16px;right:16px;top:env(safe-area-inset-top,0px);text-align:center;opacity:.85;pointer-events:none';
 hint.textContent='Нажмите, чтобы включить камеру';document.body.append(hint);
-let video=null,busy=false,next=0,down=null;
+let video=null,busy=false,down=null;
 async function startCamera(){
   if(busy)return;busy=true;
   try{
     if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('откройте страницу по https в Safari или Chrome');
     const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user'},audio:false});
     const v=document.createElement('video');v.muted=true;v.setAttribute('playsinline','');v.srcObject=stream;
-    v.style.cssText='position:fixed;left:calc(50% - 55px);bottom:calc(16px + env(safe-area-inset-bottom,0px));width:110px;height:110px;border-radius:50%;object-fit:cover;transform:scaleX(-1);border:2px solid #fff8;pointer-events:none';
+    v.style.cssText='position:fixed;left:calc(50% - 55px);bottom:calc(16px + env(safe-area-inset-bottom,0px));width:110px;height:110px;border-radius:14px;object-fit:cover;transform:scaleX(-1);border:2px solid #fff8;pointer-events:none';
     document.body.append(v);await v.play();video=v;
-    hint.textContent='Лицо в круг и нажмите на экран';
+    hint.textContent='Лицо в кадр и нажмите на экран';
   }catch(e){hint.textContent='Камера не подключилась: '+e.message}
   busy=false;
 }
@@ -175,9 +177,9 @@ function snap(){
   const c=document.createElement('canvas');c.width=c.height=256;const q=c.getContext('2d');
   q.translate(256,0);q.scale(-1,1);                       // как в зеркале
   q.drawImage(video,(w-side)/2,(h-side)/2,side,side,0,0,256,256);
-  const o=planets[next++%planets.length],u=o.m.material.uniforms,tex=new THREE.CanvasTexture(c);
-  if(u.face.value)u.face.value.dispose();
-  u.face.value=tex;u.has.value=1;o.m.scale.setScalar(Math.max(o.r*1.5,.2));
+  const tex=new THREE.CanvasTexture(c),old=planets[0].m.material.uniforms.face.value;
+  if(old)old.dispose();
+  for(const o of planets){const u=o.m.material.uniforms;u.face.value=tex;u.has.value=1;o.m.scale.setScalar(Math.max(o.r*1.5,.2))}
 }
 el.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);
 el.addEventListener('pointerup',e=>{if(down&&Math.hypot(e.clientX-down[0],e.clientY-down[1])<10){video?snap():startCamera()}down=null});
