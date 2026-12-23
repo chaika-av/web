@@ -152,16 +152,17 @@ document.body.append(note);
 const shots=balls.map(()=>{const c=document.createElement('canvas');c.width=c.height=256;
   const t=new THREE.CanvasTexture(c);t.minFilter=THREE.LinearFilter;t.generateMipmaps=false;return {c,t}});
 let video=null,busy=false;
-function show(boxes){                       // лица из текущего кадра заменяют прежние на всех шарах
+let turn=0;
+function show(boxes){                       // за один раз меняется один шар, по очереди
   if(!boxes.length||!video.videoWidth)return;
   const w=video.videoWidth,h=video.videoHeight;
-  balls.forEach((o,i)=>{
-    const f=boxes[i%boxes.length],side=Math.max(f.width*w,f.height*h)*1.35;
+  {
+    const i=turn%balls.length,o=balls[i],f=boxes[turn++%boxes.length],side=Math.max(f.width*w,f.height*h)*1.35;
     const q=shots[i].c.getContext('2d');
     q.setTransform(-1,0,0,1,256,0);q.fillStyle='#000';q.fillRect(0,0,256,256);   // как в зеркале
     q.drawImage(video,f.xCenter*w-side/2,f.yCenter*h-side*.54,side,side,0,0,256,256);
     shots[i].t.needsUpdate=true;o.u.face.value=shots[i].t;o.u.has.value=1;
-  });
+  }
 }
 const CDN='https://cdn.jsdelivr.net/npm/@mediapipe/face_detection@0.4.1646425229/';
 function loadDetector(){
