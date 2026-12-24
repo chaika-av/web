@@ -106,10 +106,10 @@ const star=new THREE.Group();T.add(star);
   fragmentShader:`varying vec3 c;void main(){gl_FragColor=vec4(1.,1.,1.,c.r*c.r*.34);}`}));
  const bulbs=new THREE.Points(dg,new THREE.ShaderMaterial({uniforms:{h:U.h,t:U.t},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
   vertexShader:`uniform float h,t;varying float tw;void main(){tw=.92+.08*sin(t*1.3+position.x*40.+position.z*23.);
-  vec4 m=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*m;gl_PointSize=.13*h/-m.z;}`,
+  vec4 m=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*m;gl_PointSize=.091*h/-m.z;}`,
   fragmentShader:`varying float tw;void main(){float r=length(gl_PointCoord*2.-1.);if(r>1.)discard;
   float core=exp(-r*r*38.),halo=exp(-r*r*5.)*(1.-r);gl_FragColor=vec4(1.,.93,.82,tw*(.9*core+.45*halo));}`}));
- needles.frustumCulled=bulbs.frustumCulled=false;star.add(needles,bulbs);}
+ needles.frustumCulled=bulbs.frustumCulled=false;star.add(needles,bulbs);star.scale.setScalar(.7);}
 
 let dist=12,rot=0,drag=null,crown=12,last=performance.now();
 const still=matchMedia('(prefers-reduced-motion: reduce)').matches;
