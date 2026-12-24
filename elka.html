@@ -84,16 +84,17 @@ const tiers=Array.from({length:50},()=>{
 // звезда из той же хвои и тех же лампочек; из неё выходят новые ветки
 const star=new THREE.Group();T.add(star);
 {const sn={p:[],c:[]},sb=[],any=()=>V(rnd(-1,1),rnd(-1,1),rnd(-1,1)).normalize();
- for(let i=0;i<19;i++){
-   const d=any(),len=rnd(.22,.5),p=V(0,0,0);
+ for(let i=0;i<48;i++){
+   const yy=1-2*(i+.5)/48,rr=Math.sqrt(1-yy*yy),az=i*2.39996;   // лучи равномерно по сфере
+   const d=V(Math.cos(az)*rr,yy,Math.sin(az)*rr),len=(i%2?.3:.4)*rnd(.95,1.05),p=V(0,0,0);
    for(let j=0;j<14;j++){
      const f=j/14,q=p.clone();p.addScaledVector(d,len/14);const g=.45+.55*f;
      sn.p.push(q.x,q.y,q.z,p.x,p.y,p.z);sn.c.push(.65*g,.65*g,.66*g,.65*g,.65*g,.66*g);
-     for(let k=0;k<4;k++){
-       const e=any().cross(d).normalize().multiplyScalar(.7).addScaledVector(d,.75).normalize().multiplyScalar(rnd(.07,.15)).add(p);
+     for(let k=0;k<5;k++){
+       const e=any().cross(d).normalize().multiplyScalar(.7).addScaledVector(d,.75).normalize().multiplyScalar(rnd(.035,.07)).add(p);
        sn.p.push(p.x,p.y,p.z,e.x,e.y,e.z);sn.c.push(.75*g,.75*g,.76*g,g,g,g);
      }
-     if(Math.random()<.16){const q2=p.clone().add(any().multiplyScalar(.05));sb.push(q2.x,q2.y,q2.z)}
+     if(Math.random()<.07){const q2=p.clone().add(any().multiplyScalar(.05));sb.push(q2.x,q2.y,q2.z)}
    }
  }
  for(let i=0;i<14;i++){const q=any().multiplyScalar(rnd(0,.09));sb.push(q.x,q.y,q.z)}
@@ -123,24 +124,30 @@ el.onpointermove=e=>{if(drag!==null){rot+=(e.clientX-drag)*.008;drag=e.clientX}}
 el.onpointerup=el.onpointercancel=()=>drag=null;
 // шары вокруг ёлки
 const ballG=new THREE.SphereGeometry(1,40,28);
-const tints=['#e8e8ee','#c9324a','#d8a54a','#3f74c9','#e8e8ee','#c9324a','#d8a54a'];
+const tints=['#e0203c','#e9a81c','#1f63e0','#12a860','#9a2fd6','#e8368f','#10a9b8'];
 const balls=tints.map((tint,i)=>{
   const u={tint:{value:new THREE.Color(tint)},face:{value:null},has:{value:0},sway:{value:0}};
   const m=new THREE.Mesh(ballG,new THREE.ShaderMaterial({uniforms:u,
     vertexShader:`varying vec3 n;void main(){n=normalMatrix*normal;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
     fragmentShader:`uniform sampler2D face;uniform vec3 tint;uniform float has,sway;varying vec3 n;
     void main(){vec3 m=normalize(n);float l=max(dot(m,normalize(vec3(-.6,.5,.6))),0.),rim=pow(1.-max(m.z,0.),3.);
-    vec3 c=tint*(.3+.75*l)+pow(l,30.)*.7+rim*.15;
+    vec3 c=tint*(.25+.85*l);
     if(has>.5){float lon=atan(m.x,m.z)+sway,lat=asin(clamp(m.y,-1.,1.));          // лицо обтягивает весь шар
-      c=texture2D(face,vec2(.5+lon/3.6,.5+lat/3.14159)).rgb*(.5+.6*l)+pow(l,40.)*.25+rim*.15;}
+      vec3 ph=texture2D(face,vec2(.5+lon/3.6,.5+lat/3.14159)).rgb;             // фото отражается в цветном глянце
+      vec3 over=mix(2.*tint*ph,1.-2.*(1.-tint)*(1.-ph),step(.5,ph));            // наложение
+      c=mix(over,tint*ph*1.6,.3)*(.65+.55*l);}
+    float gloss=pow(max(dot(m,normalize(vec3(-.45,.6,.66))),0.),80.),soft=pow(max(dot(m,normalize(vec3(.6,.35,.72))),0.),24.);
+    c+=gloss*.95+soft*.22+rim*mix(tint,vec3(1.),.5)*.7;                        // блики и светящийся край
     gl_FragColor=vec4(c,1.);}`}));
-  m.scale.setScalar(.22+(i%3)*.04);S.add(m);
+  S.add(m);
   return {m,u,orbit:1.45+(i%4)*.28,a:i*2.4,speed:rnd(.04,.08),h:-2.4+4.6*((i*3)%7)/6,tilt:rnd(.12,.4)};
 });
 function moveBalls(y,dt){
   for(const o of balls){
     if(!still)o.a+=dt*o.speed;
     o.m.position.set(Math.cos(o.a)*o.orbit,y+o.h+Math.sin(o.a)*o.tilt,Math.sin(o.a)*o.orbit);
+    const low=Math.max(0,Math.min((crown-o.m.position.y)/5.5,1));      // чем выше, тем меньше шар
+    o.m.scale.setScalar(.09+.27*low);
     o.u.sway.value=.35*Math.sin(o.a*3.);
   }
 }
