@@ -185,13 +185,13 @@ async function watchFaces(){
     await fd.initialize();
     const tick=async()=>{
       try{if(video.readyState>=2)await fd.send({image:video})}catch(e){console.warn(e)}
-      setTimeout(tick,1200);
+      setTimeout(tick,10000);
     };
     tick();
   }catch(e){
     note.textContent='Распознавание лиц не загрузилось, снимаю центр кадра';setTimeout(()=>note.textContent='',6000);
     const tick=()=>{const w=video.videoWidth,h=video.videoHeight,d=Math.min(w,h)*.55;
-      if(w)show([{xCenter:.5,yCenter:.5,width:d/w,height:d/h}]);setTimeout(tick,4000)};
+      if(w)show([{xCenter:.5,yCenter:.5,width:d/w,height:d/h}]);setTimeout(tick,10000)};
     setTimeout(tick,1500);
   }
 }
