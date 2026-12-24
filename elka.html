@@ -90,9 +90,10 @@ const star=new THREE.Group();T.add(star);
    for(let j=0;j<14;j++){
      const f=j/14,q=p.clone();p.addScaledVector(d,len/14);const g=.45+.55*f;
      sn.p.push(q.x,q.y,q.z,p.x,p.y,p.z);sn.c.push(.65*g,.65*g,.66*g,.65*g,.65*g,.66*g);
-     for(let k=0;k<5;k++){
-       const e=any().cross(d).normalize().multiplyScalar(.7).addScaledVector(d,.75).normalize().multiplyScalar(rnd(.035,.07)).add(p);
-       sn.p.push(p.x,p.y,p.z,e.x,e.y,e.z);sn.c.push(.75*g,.75*g,.76*g,g,g,g);
+     for(let k=0;k<30;k++){
+       // пух: мягкие ворсинки во все стороны
+       const e=any().cross(d).normalize().multiplyScalar(.9).add(any().multiplyScalar(.6)).addScaledVector(d,.25).normalize().multiplyScalar(rnd(.06,.14)).add(p);
+       sn.p.push(p.x,p.y,p.z,e.x,e.y,e.z);sn.c.push(g,g,g,.45*g,.45*g,.45*g);   // кончики тают, поэтому край мягкий
      }
      if(Math.random()<.07){const q2=p.clone().add(any().multiplyScalar(.05));sb.push(q2.x,q2.y,q2.z)}
    }
@@ -102,7 +103,7 @@ const star=new THREE.Group();T.add(star);
  attr(lg,'position',sn.p,3);attr(lg,'col',sn.c,3);attr(dg,'position',sb,3);
  const needles=new THREE.LineSegments(lg,new THREE.ShaderMaterial({transparent:true,depthWrite:false,
   vertexShader:`attribute vec3 col;varying vec3 c;void main(){c=col;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-  fragmentShader:`varying vec3 c;void main(){gl_FragColor=vec4(c,.65);}`}));
+  fragmentShader:`varying vec3 c;void main(){gl_FragColor=vec4(1.,1.,1.,c.r*c.r*.42);}`}));
  const bulbs=new THREE.Points(dg,new THREE.ShaderMaterial({uniforms:{h:U.h,t:U.t},transparent:true,depthWrite:false,blending:THREE.AdditiveBlending,
   vertexShader:`uniform float h,t;varying float tw;void main(){tw=.92+.08*sin(t*1.3+position.x*40.+position.z*23.);
   vec4 m=modelViewMatrix*vec4(position,1.);gl_Position=projectionMatrix*m;gl_PointSize=.13*h/-m.z;}`,
